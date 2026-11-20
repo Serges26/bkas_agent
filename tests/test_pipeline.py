@@ -1,0 +1,153 @@
+import json
+from pathlib import Path, PurePosixPath
+from tempfile import TemporaryDirectory
+import unittest
+
+from bkas.docker import check_outcomes
+from bkas.format import validate_package
+from bkas.inputs import CaseError, Input
+from bkas.pipeline import Build, classify_stub_checks, validate_checks
+
+
+METADATA = """[task]
+name = "demo/normalization"
+description = "Implement a function"
+authors = [{name = "Example Author", email = "example@example.org"}]
+[metadata]
+bank_domain = "example"
+language = "python"
+build_tool = "none"
+difficulty = "easy"
+source = "synthetic"
+team = "example"
+"""
+STARTER = b"def convert(value):\r\n    raise NotImplementedError\r\n"
+REFERENCE = b"# REFERENCE_SENTINEL\r\ndef convert(value):\r\n    return value.lower()\r\n"
+ORDER = [
+    "study_case", "study_rules", "write_instruction", "prepare_repository", "create_tests",
+    "create_dockerfile", "create_test_script", "prepare_solution", "write_task_config",
+]
+
+
+class Model:
+    model = "test-double"
+    num_ctx = 16384
+
+    def __init__(self, candidate: Path):
+        self.candidate = candidate
+        self.calls = []
+
+    def ask(self, stage, facts, schema, log, *, output):
+        self.calls.append(stage)
+        record = json.dumps(facts)
+        assert "REFERENCE_SENTINEL" not in record
+        assert not (self.candidate / "solution").exists()
+        assert not (self.candidate / "task.toml").exists()
+        if stage == "study_case":
+            assert "RULE_SENTINEL" not in record
+            return {
+                "language": "python", "title": "Convert", "goal": "Lowercase strings",
+                "targets": ["convert.py"], "requirements": ["return lowercase"], "constraints": [],
+                "ambiguities": [],
+            }
+        if stage == "study_rules":
+            assert "RULE_SENTINEL" in record
+            return {"applicable": ["use the standard library"], "conflicts": []}
+        if stage == "create_tests":
+            assert (self.candidate / "instruction.md").is_file()
+            assert (self.candidate / "environment/repo/convert.py").read_bytes() == STARTER
+            assert not (self.candidate / "environment/Dockerfile").exists()
+            assert not (self.candidate / "tests/test.sh").exists()
+            return {
+                "fail_to_pass": [
+                    {"id": "uppercase", "requirements": ["lowercase"],
+                     "code": "from convert import convert\nassert convert('A') == 'a'"},
+                    {"id": "empty", "requirements": ["lowercase"],
+                     "code": "from convert import convert\nassert convert('') == ''"},
+                ],
+                "pass_to_pass": [
+                    {"id": "api", "requirements": ["function exists"],
+                     "code": "from convert import convert\nassert callable(convert)"},
+                ],
+                "anti_cheat": [],
+            }
+        raise AssertionError(f"unexpected model call on {stage}")
+
+
+class PipelineTest(unittest.TestCase):
+    def prepare(self, root: Path, reference: bool) -> tuple[Path, Path]:
+        source = root / "source"
+        (source / "repo").mkdir(parents=True)
+        (source / "task.md").write_text(
+            "Implement convert(value) to return lowercase.\n\n"
+            "#### 📝 **Формат вывода результата**\nВерни файл одним блоком.\n",
+            encoding="utf-8",
+        )
+        (source / "rules.md").write_text("RULE_SENTINEL: use the standard library.\n")
+        (source / "repo/convert.py").write_bytes(STARTER)
+        if reference:
+            (source / "reference.py").write_bytes(REFERENCE)
+        metadata = root / "metadata.toml"
+        metadata.write_text(METADATA)
+        return source, metadata
+
+    def test_stages_and_source_bytes(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            source, metadata = self.prepare(root, reference=True)
+            run = root / "run"
+            model = Model(run / "candidate")
+            with Input.open(source) as inputs:
+                output = Build(inputs, run, metadata, [], model).run()
+            events = [json.loads(line) for line in (run / "events.jsonl").read_text().splitlines()]
+            self.assertEqual([event["stage"] for event in events if event["event"] == "completed"], ORDER)
+            self.assertEqual(model.calls, ["study_case", "study_rules", "create_tests"])
+            instruction = (output / "instruction.md").read_text()
+            self.assertIn("Implement convert(value) to return lowercase.", instruction)
+            self.assertNotIn("Верни файл одним блоком", instruction)
+            self.assertEqual((output / "solution/reference.py").read_bytes(), REFERENCE)
+            self.assertEqual((output / "environment/repo/convert.py").read_bytes(), STARTER)
+            self.assertEqual(validate_package(output)["schema_version"], "1.1")
+            (output / "tests/test.sh").chmod(0o644)
+            with self.assertRaisesRegex(CaseError, "исполняемым"):
+                validate_package(output)
+
+    def test_missing_reference_stops_on_eighth_step(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            source, metadata = self.prepare(root, reference=False)
+            run = root / "run"
+            with self.assertRaisesRegex(CaseError, "шаг 8"), Input.open(source) as inputs:
+                Build(inputs, run, metadata, [], Model(run / "candidate")).run()
+            self.assertTrue((run / "candidate/tests/test.sh").is_file())
+            self.assertFalse((run / "candidate/task.toml").exists())
+            self.assertEqual(json.loads((run / "status.json").read_text())["status"], "failed")
+
+    def test_classifies_checks_on_a_stub_by_invocation(self):
+        runtime = {"code": "import convert as module\nassert module.convert('A') == 'a'"}
+        structural = {"code": "from convert import convert\nassert callable(convert)"}
+        plan = {"fail_to_pass": [structural], "pass_to_pass": [runtime]}
+        classified = classify_stub_checks(plan, STARTER.decode(), PurePosixPath("convert.py"))
+        self.assertEqual(classified["fail_to_pass"], [runtime])
+        self.assertEqual(classified["pass_to_pass"], [structural])
+
+    def test_rejects_timing_based_check(self):
+        plan = {"fail_to_pass": [
+            {"id": "duration", "requirements": ["comparison count"],
+             "code": "import time\nassert time.monotonic() < 1"},
+            {"id": "position", "requirements": ["behaviour"], "code": "assert True"},
+        ], "pass_to_pass": [
+            {"id": "signature", "requirements": ["interface"], "code": "assert True"},
+        ], "anti_cheat": []}
+        with self.assertRaisesRegex(CaseError, "использует время"):
+            validate_checks(plan)
+
+    def test_checks_require_correct_categories_and_no_environment_errors(self):
+        plan = {"fail_to_pass": ["f1", "f2"], "pass_to_pass": ["p1"]}
+        outcomes = {"f1": "failed:NotImplementedError", "f2": "failed:AssertionError", "p1": "passed"}
+        check_outcomes("base", "0", outcomes, plan)
+        check_outcomes("oracle", "1", {name: "passed" for name in outcomes}, plan)
+        with self.assertRaisesRegex(CaseError, "ошибкой"):
+            check_outcomes("base", "0", dict(outcomes, f1="error:timeout"), plan)
+        with self.assertRaisesRegex(CaseError, "не подтвердила"):
+            check_outcomes("base", "0", dict(outcomes, p1="failed:AssertionError"), plan)
