@@ -1,0 +1,8 @@
+Write only the Java 17 statements for one test of check. Use criterion, source_excerpts,
+and instruction. The statements go in void check() throws Exception. Do not include a class,
+method declaration, import, or package line. Invoke the actual public method with its full
+package name where applicable, or inspect the actual class and files. Use executable assert
+statements or throw new AssertionError() on failure. For a required exception, call the real
+method, catch the exact expected exception, and assert it occurred. Use true expected values
+from the task. Imports java.util.*, java.lang.reflect.*, java.nio.file.*, and java.math.* exist.
+If feedback is present, correct the rejected attempt. Return only statements.

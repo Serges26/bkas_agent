@@ -1,0 +1,8 @@
+Return one Python boolean expression for the required check of a code review report.
+The variable report already contains parsed JSON for a .json target, or the complete text
+for a text target. Compare the actual report to the criterion and the given source code.
+Use exact values when the contract gives them, or determine them from source_excerpts.
+Check meaningful content, not merely existence or non-emptiness. Allowed built-ins include
+len, all, any, isinstance, dict, list, str and int. You may use dictionary get and simple
+string checks. Do not include an assert, a function, imports, or file operations. Return
+only the expression. If feedback is present, fix the rejection in the previous expression.

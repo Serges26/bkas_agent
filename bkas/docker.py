@@ -149,11 +149,15 @@ def verify(root: Path, evidence: Path, log, *, controls: Path | None = None) -> 
             raise CaseError("путь запуска содержит символы, несовместимые с Docker --mount")
     config = validate_package(root)
     metadata = config["metadata"]
-    language = metadata["language"]
-    if language not in SUFFIX:
-        raise CaseError("для языка пакета не реализована Docker-проверка")
     plan = check_plan(root, metadata)
-    for asset, file in (("Dockerfile", "environment/Dockerfile"), ("test.sh", "tests/test.sh"), ("runner.py", "tests/runner.py")):
+    dockerfile = (root / "environment/Dockerfile").read_bytes()
+    language = next((
+        name for name in SUFFIX
+        if runtime_asset(name, "Dockerfile").read_bytes() == dockerfile
+    ), None)
+    if language is None:
+        raise CaseError("пакет использует неизвестное Docker-окружение")
+    for asset, file in (("test.sh", "tests/test.sh"), ("runner.py", "tests/runner.py")):
         target = root / file
         if not target.is_file() or target.read_bytes() != runtime_asset(language, asset).read_bytes():
             raise CaseError("пакет использует неизвестный Dockerfile или запуск verifier")
@@ -184,7 +188,10 @@ def verify(root: Path, evidence: Path, log, *, controls: Path | None = None) -> 
         if rejections:
             raise CaseError(" | ".join(rejections))
         if controls is not None:
-            run_controls(root, controls, evidence, tag, timeout, plan, SUFFIX[language], log)
+            references = [file for file in (root / "solution").glob("reference.*") if file.is_file()]
+            if len(references) != 1:
+                raise CaseError("--controls требует единственный файл эталона")
+            run_controls(root, controls, evidence, tag, timeout, plan, references[0].suffix, log)
     finally:
         try:
             docker(["image", "rm", tag], 15)

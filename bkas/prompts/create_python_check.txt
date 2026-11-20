@@ -1,0 +1,7 @@
+Write one executable Python 3.12 test script for check. Read criterion, source_excerpts, and
+instruction. Import the real code from /app or read the required output file from /app. Compare
+actual to expected using an executable assert statement. For an expected exception use try/except
+and an assertion in the else branch. Use concrete deterministic inputs. Keep literals and formats
+exactly as the task specifies. Do not implement, replace, or mock the subject or create its output.
+Put assertions directly in the script, not in an uncalled test function. Use the standard library.
+If feedback is present, remedy the rejection in the previous attempt. Return only Python code.

@@ -6,6 +6,7 @@ from fnmatch import fnmatch
 from pathlib import Path, PurePosixPath
 import re
 import stat
+import tomllib
 from zipfile import ZipFile
 
 
@@ -48,6 +49,9 @@ class Roles:
     repository: tuple[str, ...]
     rules: tuple[str, ...]
     reference: str | None
+    reference_files: tuple[str, ...] = ()
+    repository_prefix: str = "repo/"
+    reference_prefix: str = "reference/"
 
 
 class Input:
@@ -125,20 +129,67 @@ class Input:
         return self.read(name, limit=limit).decode("utf-8-sig")
 
     def identify(self) -> Roles:
-        if any("/case_" in name and "-main/" in name for name in self.entries):
-            raise CaseError("ZIP включает готовую корзину, укажите исходный подкаталог через --source")
+        if "case-input.toml" in self.entries:
+            return self.manifest_roles()
+        for name in self.entries:
+            if name.endswith("/environment/Dockerfile"):
+                prefix = name.removesuffix("environment/Dockerfile")
+                if prefix + "task.toml" in self.entries and prefix + "tests/test.sh" in self.entries:
+                    raise CaseError("вход включает готовую корзину, укажите исходный подкаталог через --source")
         files = sorted(self.entries)
         task = unique_file(files, ("*_in_task", "task.md", "task.txt", "instruction.md"), "постановка")
         if task is None:
             raise CaseError("отсутствует постановка задачи")
         context = unique_file(files, ("*_in_context", "context.txt", "context.diff"), "контекст")
         reference = unique_file(
-            files, ("*_out_answer", "answer.md", "answer.txt", "reference.py", "reference.java"),
+            files, ("*_out_answer", "answer.md", "answer.txt", "reference.py", "reference.java", "reference.json", "reference.md", "reference.txt"),
             "эталон", optional=True,
         )
         repo = tuple(name for name in files if name.startswith("repo/"))
         rules = tuple(name for name in files if PurePosixPath(name).name in ("requirements.md", "rules.md"))
-        return Roles(task, context, repo, rules, reference)
+        reference_files = tuple(name for name in files if name.startswith("reference/"))
+        return Roles(task, context, repo, rules, reference, reference_files)
+
+
+    def manifest_roles(self) -> Roles:
+        raw = tomllib.loads(self.text("case-input.toml"))
+        allowed = {"task", "context", "repository", "rules", "reference", "reference_directory"}
+        if raw.keys() - allowed or "task" not in raw:
+            raise CaseError("case-input.toml должен содержать task и известные роли")
+
+        def file(value):
+            if not isinstance(value, str) or str(relative_path(value)) not in self.entries:
+                raise CaseError("в case-input.toml указан отсутствующий или недопустимый файл")
+            return value
+
+        def tree(role, default):
+            if role not in raw:
+                return default, ()
+            path = raw[role]
+            if not isinstance(path, str):
+                raise CaseError("путь каталога в case-input.toml должен быть строкой")
+            prefix = str(relative_path(path)) + "/"
+            entries = tuple(sorted(name for name in self.entries if name.startswith(prefix)))
+            if not entries:
+                raise CaseError("каталог из case-input.toml пуст или отсутствует")
+            return prefix, entries
+
+        task = file(raw["task"])
+        context = file(raw["context"]) if "context" in raw else None
+        reference = file(raw["reference"]) if "reference" in raw else None
+        repo_prefix, repository = tree("repository", "repo/")
+        ref_prefix, references = tree("reference_directory", "reference/")
+        if reference and references:
+            raise CaseError("укажите файл или каталог эталона")
+        rules = raw.get("rules", [])
+        if not isinstance(rules, list):
+            raise CaseError("rules в case-input.toml должен быть списком файлов")
+        rules = tuple(file(name) for name in rules)
+        assigned = [task, *rules, *repository, *references]
+        assigned.extend(name for name in (context, reference) if name is not None)
+        if len(assigned) != len(set(assigned)) or "case-input.toml" in assigned:
+            raise CaseError("один артефакт назначен на несколько ролей")
+        return Roles(task, context, repository, rules, reference, references, repo_prefix, ref_prefix)
 
 
 def unique_file(files: list[str], patterns: tuple[str, ...], role: str, *, optional: bool = False) -> str | None:

@@ -46,32 +46,57 @@ def report(event: str, **fields) -> None:
     print(json.dumps(dict(event=event, **fields), ensure_ascii=False))
 
 
+def can_regroup(run_dir: Path, candidate: Path) -> bool:
+    evidence = run_dir / "evidence"
+    try:
+        base = json.loads((evidence / "base.json").read_text(encoding="utf-8"))["outcomes"]
+        oracle = json.loads((evidence / "oracle.json").read_text(encoding="utf-8"))["outcomes"]
+        plan = json.loads((candidate / "tests/plan.json").read_text(encoding="utf-8"))
+    except (OSError, KeyError, ValueError):
+        return False
+    if base.keys() != oracle.keys() or not all(value == "passed" for value in oracle.values()):
+        return False
+    observed = {name for name, value in base.items() if value == "passed"}
+    failed = {name for name, value in base.items() if value.startswith("failed:")}
+    return (
+        len(observed) >= 1 and len(failed) >= 2 and len(observed | failed) == len(base)
+        and observed != set(plan["pass_to_pass"])
+    )
+
+
 def build_case(args) -> None:
     if args.assemble_only and args.controls is not None:
         raise CaseError("--controls требует Docker-проверку")
-    run_dir = args.runs.resolve() / uuid4().hex
     model = Ollama(args.model, args.ollama, args.num_ctx)
-    with Input.open(args.input, args.source) as source:
-        if source.archive is None and run_dir.is_relative_to(source.root.resolve()):
-            raise CaseError("каталог запуска должен быть вне исходной папки")
-        build = Build(source, run_dir, args.metadata, args.rules, model, retry_from=args.retry_from)
-        print(f"run: {run_dir}", flush=True)
-        candidate = build.run()
-    if args.assemble_only:
-        print(f"candidate: {candidate}")
+    retry_from = args.retry_from
+    for attempt in (1, 2):
+        run_dir = args.runs.resolve() / uuid4().hex
+        with Input.open(args.input, args.source) as source:
+            if source.archive is None and run_dir.is_relative_to(source.root.resolve()):
+                raise CaseError("каталог запуска должен быть вне исходной папки")
+            build = Build(source, run_dir, args.metadata, args.rules, model, retry_from=retry_from)
+            print(f"run: {run_dir}", flush=True)
+            candidate = build.run()
+        if args.assemble_only:
+            print(f"candidate: {candidate}")
+            return
+        try:
+            verify(candidate, run_dir / "evidence", build.event, controls=args.controls)
+        except (CaseError, OSError) as exc:
+            reason = str(exc) if isinstance(exc, CaseError) else f"ошибка проверки ({type(exc).__name__})"
+            build.event("verification_failed", reason=reason)
+            write_json(run_dir / "status.json", {"status": "verification_failed", "reason": reason})
+            if attempt == 1 and retry_from is None and can_regroup(run_dir, candidate):
+                retry_from = run_dir
+                build.event("regroup_retry_scheduled")
+                continue
+            raise CaseError(reason) from None
+        ready = run_dir / "task"
+        candidate.rename(ready)
+        build.event("verified", task="task", evidence="evidence")
+        write_json(run_dir / "status.json", {"status": "verified", "task": "task", "evidence": "evidence"})
+        print(f"verified: {ready}")
         return
-    try:
-        verify(candidate, run_dir / "evidence", build.event, controls=args.controls)
-    except (CaseError, OSError) as exc:
-        reason = str(exc) if isinstance(exc, CaseError) else f"ошибка проверки ({type(exc).__name__})"
-        build.event("verification_failed", reason=reason)
-        write_json(run_dir / "status.json", {"status": "verification_failed", "reason": reason})
-        raise CaseError(reason) from None
-    ready = run_dir / "task"
-    candidate.rename(ready)
-    build.event("verified", task="task", evidence="evidence")
-    write_json(run_dir / "status.json", {"status": "verified", "task": "task", "evidence": "evidence"})
-    print(f"verified: {ready}")
 
 
 def main() -> int:
@@ -84,7 +109,7 @@ def main() -> int:
             with Input.open(args.input, args.source) as source:
                 roles = source.identify()
                 report("inspected", files=len(source.entries), task=roles.task, context=roles.context,
-                       repository=roles.repository, rules=roles.rules, reference=roles.reference)
+                       repository=roles.repository, rules=roles.rules, reference=roles.reference, reference_files=roles.reference_files)
         elif args.command == "validate":
             config = validate_package(args.task)
             report("structure_valid", task=config["task"]["name"])

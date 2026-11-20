@@ -1,13 +1,13 @@
 import json
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
+from bkas.__main__ import can_regroup
 from bkas.docker import check_outcomes
-from bkas.transactions import subject
 from bkas.format import validate_package
 from bkas.inputs import CaseError, Input
-from bkas.pipeline import Build, classify_stub_checks, validate_checks
+from bkas.pipeline import Build
 
 
 METADATA = """[task]
@@ -47,7 +47,7 @@ class Model:
         if stage == "study_case":
             assert "RULE_SENTINEL" not in record
             return {
-                "language": "python", "title": "Convert", "goal": "Lowercase strings",
+                "language": "python", "task_kind": "code", "title": "Convert", "goal": "Lowercase strings",
                 "targets": ["convert.py"], "requirements": ["return lowercase"], "constraints": [],
                 "ambiguities": [],
             }
@@ -55,26 +55,34 @@ class Model:
             assert "RULE_SENTINEL" in record
             return {"applicable": ["use the standard library"], "conflicts": []}
         if stage == "repair_test":
-            assert facts["name"] == "uppercase"
-            return {"code": "from convert import convert\nassert convert('X') == 'x'"}
-        if stage == "create_tests":
+            assert schema is None
+            assert facts["check"]["id"] == "uppercase"
+            return "from convert import convert\nassert convert('X') == 'x'"
+        if stage == "plan_tests":
             assert (self.candidate / "instruction.md").is_file()
             assert (self.candidate / "environment/repo/convert.py").read_bytes() == STARTER
             assert not (self.candidate / "environment/Dockerfile").exists()
             assert not (self.candidate / "tests/test.sh").exists()
             return {
-                "fail_to_pass": [
-                    {"id": "uppercase", "requirements": ["lowercase"],
-                     "code": "from convert import convert\nassert convert('A') == 'a'"},
-                    {"id": "empty", "requirements": ["lowercase"],
-                     "code": "from convert import convert\nassert convert('') == ''"},
-                ],
-                "pass_to_pass": [
-                    {"id": "api", "requirements": ["function exists"],
-                     "code": "from convert import convert\nassert callable(convert)"},
+                "checks": [
+                    {"id": "uppercase", "group": "fail_to_pass", "requirement": "lowercase",
+                     "criterion": "convert A to a"},
+                    {"id": "empty", "group": "fail_to_pass", "requirement": "lowercase",
+                     "criterion": "return empty when input is empty"},
+                    {"id": "api", "group": "pass_to_pass", "requirement": "function exists",
+                     "criterion": "convert remains callable"},
                 ],
                 "anti_cheat": [],
             }
+        if stage == "create_python_check":
+            assert schema is None
+            assert facts["source_excerpts"]["convert.py"].encode() == STARTER
+            assertions = {
+                "uppercase": "assert convert('A') == 'a'",
+                "empty": "assert convert('') == ''",
+                "api": "assert callable(convert)",
+            }
+            return "from convert import convert\n" + assertions[facts["check"]["id"]]
         raise AssertionError(f"unexpected model call on {stage}")
 
 
@@ -105,10 +113,12 @@ class PipelineTest(unittest.TestCase):
                 output = Build(inputs, run, metadata, [], model).run()
             events = [json.loads(line) for line in (run / "events.jsonl").read_text().splitlines()]
             self.assertEqual([event["stage"] for event in events if event["event"] == "completed"], ORDER)
-            self.assertEqual(model.calls, ["study_case", "study_rules", "create_tests"])
+            self.assertEqual(
+                model.calls, ["study_case", "study_rules", "plan_tests", *(["create_python_check"] * 3)],
+            )
             instruction = (output / "instruction.md").read_text()
             self.assertIn("Implement convert(value) to return lowercase.", instruction)
-            self.assertNotIn("Верни файл одним блоком", instruction)
+            self.assertIn("Сохрани результат в `convert.py`", instruction)
             self.assertEqual((output / "solution/reference.py").read_bytes(), REFERENCE)
             self.assertEqual((output / "environment/repo/convert.py").read_bytes(), STARTER)
             self.assertEqual(validate_package(output)["schema_version"], "1.1")
@@ -155,42 +165,25 @@ class PipelineTest(unittest.TestCase):
             self.assertFalse((run / "candidate/task.toml").exists())
             self.assertEqual(json.loads((run / "status.json").read_text())["status"], "failed")
 
-    def test_classifies_checks_on_a_stub_by_invocation(self):
-        runtime = {"code": "import convert as module\nassert module.convert('A') == 'a'"}
-        structural = {"code": "from convert import convert\nassert callable(convert)"}
-        plan = {"fail_to_pass": [structural], "pass_to_pass": [runtime]}
-        classified = classify_stub_checks(plan, STARTER.decode(), PurePosixPath("convert.py"))
-        self.assertEqual(classified["fail_to_pass"], [runtime])
-        self.assertEqual(classified["pass_to_pass"], [structural])
-
-    def test_rejects_check_that_redefines_the_target(self):
-        plan = {
-            "fail_to_pass": [{"code": "def convert(s): return s\nassert convert('a') == 'a'"}],
-            "pass_to_pass": [],
-        }
-        with self.assertRaisesRegex(CaseError, "повторно объявляет"):
-            classify_stub_checks(plan, STARTER.decode(), PurePosixPath("convert.py"))
-
-    def test_validates_groups_after_classification(self):
-        plan = {
-            "fail_to_pass": [
-                {"id": f"behavior_{n}", "requirements": ["behaviour"], "code": "assert True"}
-                for n in range(9)
-            ],
-            "pass_to_pass": [{"id": "interface", "requirements": ["interface"], "code": "assert True"}],
-        }
-        validate_checks(plan)
-
-    def test_rejects_timing_based_check(self):
-        plan = {"fail_to_pass": [
-            {"id": "duration", "requirements": ["comparison count"],
-             "code": "import time\nassert time.monotonic() < 1"},
-            {"id": "position", "requirements": ["behaviour"], "code": "assert True"},
-        ], "pass_to_pass": [
-            {"id": "signature", "requirements": ["interface"], "code": "assert True"},
-        ], "anti_cheat": []}
-        with self.assertRaisesRegex(CaseError, "использует время"):
-            validate_checks(plan)
+    def test_regrouping_requires_passed_oracle_and_valid_base_measurements(self):
+        with TemporaryDirectory() as temp:
+            run = Path(temp)
+            evidence = run / "evidence"
+            suite = run / "candidate/tests"
+            evidence.mkdir()
+            suite.mkdir(parents=True)
+            (suite / "plan.json").write_text(
+                '{"fail_to_pass": ["a", "b"], "pass_to_pass": ["c", "d"]}'
+            )
+            (evidence / "oracle.json").write_text(
+                '{"outcomes": {"a": "passed", "b": "passed", "c": "passed", "d": "passed"}}'
+            )
+            base = {"a": "failed:Error", "b": "failed:Error", "c": "passed", "d": "failed:Error"}
+            path = evidence / "base.json"
+            path.write_text(json.dumps({"outcomes": base}))
+            self.assertTrue(can_regroup(run, run / "candidate"))
+            path.write_text(json.dumps({"outcomes": dict(base, d="error:timeout")}))
+            self.assertFalse(can_regroup(run, run / "candidate"))
 
     def test_controls_must_fail_a_check_with_no_infrastructure_error(self):
         plan = {"fail_to_pass": ["behavior"], "pass_to_pass": ["interface"]}
@@ -199,24 +192,6 @@ class PipelineTest(unittest.TestCase):
             check_outcomes("control", "1", {"behavior": "passed", "interface": "passed"}, plan)
         with self.assertRaisesRegex(CaseError, "завершилась ошибкой"):
             check_outcomes("control", "0", {"behavior": "error:timeout", "interface": "passed"}, plan)
-
-    def test_java_profile_derives_type_from_source(self):
-        starter = """
-            package demo.ledger;
-            public final class LedgerMetrics {
-                public static long total(List<Long> items) {}
-                public static long max(List<Long> items) {}
-                public static long min(List<Long> items) {}
-                public static int countAbove(List<Long> items, long limit) {}
-                public static List<Long> incomes(List<Long> items) {}
-                public static String formatRub(long cents) {}
-            }
-        """
-        contract = "ArithmeticException, IllegalArgumentException, Long.MIN_VALUE and Long.MAX_VALUE"
-        filename = PurePosixPath("src/demo/ledger/LedgerMetrics.java")
-        self.assertEqual(subject(starter, filename, contract), "demo.ledger.LedgerMetrics")
-        self.assertIsNone(subject(starter.replace("int countAbove", "long countAbove"), filename, contract))
-        self.assertIsNone(subject(starter, filename, "Unspecified edge cases"))
 
     def test_checks_require_correct_categories_and_no_environment_errors(self):
         plan = {"fail_to_pass": ["f1", "f2"], "pass_to_pass": ["p1"]}

@@ -11,23 +11,27 @@ import shlex
 from time import monotonic
 from zipfile import BadZipFile
 
-from . import sorting, transactions
+from .checks import (
+    CHECK_ID, PLAN_SCHEMA, artifact_guard, code_body, java_check, review_expression, review_script,
+)
 from .format import parse_config, section, validate_metadata, validate_package, write_config
 from .inputs import CaseError, Input, context_paths, new_file_from_context, transfer_path
 from .ollama import Ollama, STRING, STRINGS, check_schema, record
 
 ASSETS = Path(__file__).parent
 SUFFIX = {"python": ".py", "java": ".java"}
+REVIEW_INTEGRITY = "review_inputs_preserved"
 CASE_SCHEMA = record(
     language={"type": "string", "enum": ["python", "java", "javascript", "typescript", "sql", "other"]},
+    task_kind={"type": "string", "enum": ["code", "review"]},
     title=STRING, goal=STRING, targets=STRINGS,
     requirements=STRINGS, constraints=STRINGS, ambiguities=STRINGS,
 )
 RULES_SCHEMA = record(applicable=STRINGS, conflicts=STRINGS)
-CHECK_SCHEMA = record(id=STRING, requirements=STRINGS, code=STRING)
+CHECK_SCHEMA = record(id=STRING, requirements=STRINGS, criterion=STRING, code=STRING)
 TEST_SCHEMA = record(
-    fail_to_pass={"type": "array", "items": CHECK_SCHEMA, "minItems": 2, "maxItems": 8},
-    pass_to_pass={"type": "array", "items": CHECK_SCHEMA, "minItems": 1, "maxItems": 3},
+    fail_to_pass={"type": "array", "items": CHECK_SCHEMA},
+    pass_to_pass={"type": "array", "items": CHECK_SCHEMA},
     anti_cheat=STRINGS,
 )
 STAGES = (
@@ -56,84 +60,17 @@ def validate_checks(plan: dict) -> None:
         raise CaseError("число проверок превышает бюджет одного запуска verifier")
     identifiers = set()
     for group, minimum in (("fail_to_pass", 2), ("pass_to_pass", 1)):
-        checks = plan[group]
-        if len(checks) < minimum:
+        if len(plan[group]) < minimum:
             raise CaseError(f"неподходящее число проверок в {group}")
-        for check in checks:
-            identifier = check["id"]
-            if not re.fullmatch(r"[a-z][a-z0-9_]{0,63}", identifier) or identifier in identifiers:
+        for check in plan[group]:
+            name = check["id"]
+            if not CHECK_ID.fullmatch(name) or name in identifiers:
                 raise CaseError("недопустимый или повторяющийся идентификатор проверки")
-            identifiers.add(identifier)
-            if not check["requirements"] or any(not requirement.strip() for requirement in check["requirements"]):
-                raise CaseError(f"проверка {identifier} не привязана к требованиям")
-            try:
-                compile(check["code"], identifier, "exec")
-                tree = ast.parse(check["code"])
-            except SyntaxError:
-                raise CaseError(f"синтаксическая ошибка в проверке {identifier}") from None
-            if any(
-                (
-                    isinstance(node, ast.Import)
-                    and any(alias.name.split(".")[0] in {"time", "timeit"} for alias in node.names)
-                ) or (isinstance(node, ast.ImportFrom) and node.module in {"time", "timeit"})
-                for node in ast.walk(tree)
-            ):
-                raise CaseError(f"проверка {identifier} использует время вместо детерминированного критерия")
-            if not any(
-                isinstance(node, ast.Assert) or (
-                    isinstance(node, ast.Raise)
-                    and isinstance(node.exc, ast.Call)
-                    and isinstance(node.exc.func, ast.Name)
-                    and node.exc.func.id == "AssertionError"
-                )
-                for node in ast.walk(tree)
-            ):
-                raise CaseError(f"проверка {identifier} не содержит утверждений")
-
-
-def classify_stub_checks(plan: dict, starter: str, filename: PurePosixPath) -> dict:
-    """For a stub-only module, distinguish invocations from structural probes."""
-    module = ".".join(filename.with_suffix("").parts)
-    public = [
-        node for node in ast.parse(starter).body
-        if isinstance(node, ast.FunctionDef) and not node.name.startswith("_")
-    ]
-    if not public or any(
-        not function.body
-        or not isinstance(function.body[-1], ast.Raise)
-        or function.body[-1].exc is None
-        or ast.unparse(function.body[-1].exc).split("(", 1)[0] != "NotImplementedError"
-        or len(function.body) > 2
-        for function in public
-    ):
-        return plan
-    functions = {function.name for function in public}
-    corrected = dict(plan, fail_to_pass=[], pass_to_pass=[])
-    for declared in ("fail_to_pass", "pass_to_pass"):
-        for check in plan[declared]:
-            tree = ast.parse(check["code"])
-            if any(
-                isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name in functions
-                for node in tree.body
-            ):
-                raise CaseError("сгенерированный тест повторно объявляет целевую функцию")
-            direct = set()
-            modules = set()
-            for node in ast.walk(tree):
-                if isinstance(node, ast.ImportFrom) and node.module == module:
-                    direct.update(alias.asname or alias.name for alias in node.names if alias.name in functions)
-                if isinstance(node, ast.Import):
-                    modules.update(alias.asname or alias.name for alias in node.names if alias.name == module)
-            calls = {ast.unparse(node.func) for node in ast.walk(tree) if isinstance(node, ast.Call)}
-            qualified = {f"{alias}.{name}" for alias in modules for name in functions}
-            if calls.intersection(direct | qualified):
-                group = "fail_to_pass"
-            elif calls.intersection({"ast.parse", "inspect.signature", "callable"}):
-                group = "pass_to_pass"
-            else:
-                group = declared
-            corrected[group].append(check)
-    return corrected
+            identifiers.add(name)
+            if not check["requirements"] or not all(item.strip() for item in check["requirements"]):
+                raise CaseError(f"проверка {name} не привязана к требованиям")
+            if not check["criterion"].strip():
+                raise CaseError(f"проверка {name} не содержит критерия")
 
 
 class Build:
@@ -194,15 +131,29 @@ class Build:
             "files": [asdict(entry) for entry in self.source.entries.values()],
             "roles": asdict(self.roles),
         })
-        repository_paths = [name.removeprefix("repo/") for name in self.roles.repository]
+        repository_paths = [name.removeprefix(self.roles.repository_prefix) for name in self.roles.repository]
         numbered_diff = not repository_paths and self.raw_context.startswith("oldPath: <old_file_not_found>")
         if numbered_diff:
             original, target = context_paths(self.raw_context)
             repository_paths = [str(target)]
+        previews = {}
+        budget = self.model.num_ctx // 8
+        candidates = sorted(
+            self.roles.repository,
+            key=lambda name: (PurePosixPath(name).name not in self.raw_task, name),
+        )
+        for name in candidates:
+            if not budget or self.source.entries[name].size > 65_536:
+                continue
+            path = name.removeprefix(self.roles.repository_prefix)
+            fragment = self.source.read(name, limit=65_536)[:min(budget, 1200)].decode("utf-8", errors="replace")
+            if fragment and "\0" not in fragment:
+                previews[path] = fragment
+                budget = max(0, budget - len(fragment.encode("utf-8")))
         self.spec = self.ask({
             "task_name": self.roles.task, "task_text": self.raw_task,
             "context_name": self.roles.context, "context": self.raw_context,
-            "repo_paths": repository_paths,
+            "repo_paths": repository_paths, "source_excerpts": previews,
         }, CASE_SCHEMA)
         if numbered_diff:
             self.spec["targets"] = [
@@ -234,145 +185,197 @@ class Build:
             "sources": list(supplied),
         })
         self.language = self.spec["language"]
-        if self.language not in SUFFIX:
+        self.kind = self.spec["task_kind"]
+        self.runtime_language = "python" if self.kind == "review" else self.language
+        if self.runtime_language not in SUFFIX:
             raise CaseError("для языка кейса ещё нет адаптера тестирования")
 
     def write_instruction(self) -> None:
         body = self.raw_task.strip()
-        # The chat fixture requests a code block; a repository task requests
-        # changes in place. Keep the rest of the source contract verbatim.
-        sections = re.split(r"(?m)(?=^#{1,6} +)", body)
-        body = "".join(
-            section for section in sections
-            if not re.match(r"^#{1,6} +[^\w\n]*формат вывода результата\b", section, re.I)
-        ).strip()
         if not body:
             raise CaseError("постановка не содержит проверяемой задачи")
         title = " ".join(self.spec["title"].split()) or "Задача"
         if not body.startswith("# "):
             body = f"# {title}\n\n{body}"
-        targets = ", ".join(f"`{transfer_path(name)}`" for name in self.spec["targets"])
-        body += f"\n\n## Результат\n\nВнеси изменения в {targets} в стартовом репозитории."
+        self.targets = [transfer_path(name) for name in self.spec["targets"]]
+        if len(set(self.targets)) != len(self.targets):
+            raise CaseError("целевые файлы дублируются")
+        targets = ", ".join(f"`{target}`" for target in self.targets)
+        if self.kind == "review":
+            if len(self.targets) != 1 or self.targets[0].suffix not in {".json", ".md", ".txt"}:
+                raise CaseError("для ревью требуется один файл отчёта JSON, Markdown или TXT")
+            body += f"\n\n## Результат\n\nСохрани отчёт в {targets} в заданном формате."
+            if self.raw_context and (self.roles.repository or not self.raw_context.startswith("oldPath: <old_file_not_found>")):
+                body += " Исходный контекст доступен в файле `review-context.diff`."
+        else:
+            body += (
+                f"\n\n## Результат\n\nСохрани результат в {targets} в стартовом репозитории. "
+                "Если задан формат ответа в чате, перенеси требуемое содержимое в указанные файлы."
+            )
         if self.case_rules:
             body += "\n\n## Дополнительные требования\n\n" + "\n".join(f"- {item}" for item in self.case_rules)
         self.instruction = body
         if re.search(r"\b(?:oracle|verifier|reward(?:\.txt)?|tests/test\.sh|solution/solve\.sh)\b", body, re.I):
             raise CaseError("инструкция упоминает внутренние артефакты оценки")
-        (self.candidate / "instruction.md").write_text(with_lf(self.instruction), encoding="utf-8")
+        (self.candidate / "instruction.md").write_text(with_lf(body), encoding="utf-8")
 
     def prepare_repository(self) -> None:
-        if self.roles.repository:
-            entries = {transfer_path(name.removeprefix("repo/")): name for name in self.roles.repository}
-            if sum(self.source.entries[name].size for name in entries.values()) > 96_000_000:
-                raise CaseError("суммарный размер стартового репозитория превышает лимит")
-            files = {path: self.source.read(name) for path, name in entries.items()}
-            provenance = {str(path): name for path, name in entries.items()}
-        else:
-            path, contents = new_file_from_context(self.raw_context)
-            files = {path: contents}
-            provenance = {str(path): self.roles.context}
-        targets = [transfer_path(name) for name in self.spec["targets"]]
-        suffix = SUFFIX[self.language]
-        if len(targets) != 1 or targets[0] not in files or targets[0].suffix != suffix:
-            raise CaseError(f"профиль требует один существующий целевой файл {suffix}")
-        self.target = targets[0]
-        self.starter = files[self.target].decode("utf-8")
-        if self.language == "python":
-            try:
-                compile(self.starter, str(self.target), "exec")
-            except SyntaxError:
-                raise CaseError("у целевого стартового файла ошибка синтаксиса") from None
-        for path, contents in files.items():
+        entries = {transfer_path(name.removeprefix(self.roles.repository_prefix)): name for name in self.roles.repository}
+        if sum(self.source.entries[name].size for name in entries.values()) > 96_000_000:
+            raise CaseError("суммарный размер стартового репозитория превышает лимит")
+        files = {path: self.source.read(name) for path, name in entries.items()}
+        provenance = {str(path): name for path, name in entries.items()}
+        if self.raw_context.startswith("oldPath: <old_file_not_found>") and not files:
+            path, content = new_file_from_context(self.raw_context)
+            files[path] = content
+            provenance[str(path)] = self.roles.context
+        elif self.raw_context and self.kind == "review":
+            path = PurePosixPath("review-context.diff")
+            if path in files:
+                raise CaseError("контекст ревью конфликтует с файлом стартового репозитория")
+            files[path] = self.source.read(self.roles.context)
+            provenance[str(path)] = self.roles.context
+        if self.kind == "review" and not files:
+            raise CaseError("для ревью требуется исходный код или дифф")
+        if self.kind == "review" and any(path in files for path in self.targets):
+            raise CaseError("файл отчёта совпадает с входным файлом для ревью")
+        if not files:
+            files[PurePosixPath(".gitkeep")] = b""
+        self.source_paths = set(files)
+        self.source_hashes = {str(path): sha256(content).hexdigest() for path, content in files.items()}
+        self.previews = {}
+        # Preserve all files in the package while contributing focused excerpts to the model.
+        budget = self.model.num_ctx // 3
+        ordered = sorted(files, key=lambda path: (path not in self.targets, str(path)))
+        for path in ordered:
+            contents = files[path]
             if path.parts[0] in {"tests", "solution", "verifier"}:
                 raise CaseError("файл проверки или решения в составе стартового репозитория")
             dest = self.candidate / "environment/repo" / path
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_bytes(contents)
+            excerpt = contents[:min(budget, 3200)].decode("utf-8", errors="replace")
+            if "\0" not in excerpt and excerpt:
+                self.previews[str(path)] = excerpt
+                budget -= len(excerpt.encode("utf-8"))
+                budget = max(0, budget)
         write_json(self.run_dir / "repository.json", {
-            str(path): {"source": provenance[str(path)], "sha256": sha256(contents).hexdigest()}
-            for path, contents in files.items()
+            str(path): {"source": provenance.get(str(path)), "sha256": self.source_hashes[str(path)]}
+            for path in files
         })
 
     def create_tests(self) -> None:
-        plan = self.java_checks() if self.language == "java" else self.python_checks()
+        facts = {
+            "instruction": self.instruction,
+            "task_kind": self.kind,
+            "test_language": self.runtime_language,
+            "requirements": self.spec["requirements"],
+            "targets": [str(path) for path in self.targets],
+            "repo_paths": sorted(str(path) for path in self.source_paths),
+            "source_excerpts": self.previews,
+        }
+        plan = self.repair_tests(facts) if self.retry_from is not None else self.generate_tests(facts)
+        validate_checks(plan)
+        write_json(self.run_dir / "test-draft.json", plan)
         suite = self.candidate / "tests"
-        checks_path = suite / "checks"
-        checks_path.mkdir(parents=True)
-        self.test_names = {}
+        (suite / "checks").mkdir(parents=True)
+        if self.runtime_language == "java":
+            (suite / "java").mkdir()
+        names = {}
+        missing = [path for path in self.targets if path not in self.source_paths]
         for group in ("fail_to_pass", "pass_to_pass"):
-            self.test_names[group] = []
+            names[group] = []
             for check in plan[group]:
                 name = check["id"]
-                (checks_path / f"{name}.py").write_text(with_lf(check["code"]), encoding="utf-8")
-                self.test_names[group].append(name)
+                body = check["code"]
+                if self.kind == "review" and name != REVIEW_INTEGRITY:
+                    body = review_script(self.targets[0], body)
+                if self.runtime_language == "java":
+                    source, body = java_check(name, body)
+                    (suite / "java" / f"BkasCheck_{name}.java").write_text(source, encoding="utf-8")
+                if group == "fail_to_pass" and missing:
+                    body = artifact_guard(missing) + body
+                try:
+                    compile(body, name, "exec")
+                except SyntaxError:
+                    raise CaseError(f"проверка {name} несовместима с исполнителем") from None
+                (suite / "checks" / f"{name}.py").write_text(with_lf(body), encoding="utf-8")
+                names[group].append(name)
+        self.test_names = names
         self.anti_cheat = plan["anti_cheat"]
-        write_json(suite / "plan.json", self.test_names)
+        write_json(suite / "plan.json", names)
         write_json(self.run_dir / "test-plan.json", {
             group: [{key: value for key, value in check.items() if key != "code"} for check in plan[group]]
-            for group in self.test_names
+            for group in names
         })
         self.copy_runtime("runner.py", "tests/runner.py")
 
-    def java_checks(self) -> dict:
-        java_type = transactions.subject(self.starter, self.target, self.instruction)
-        if java_type is None:
-            raise CaseError("контракт задачи не соответствует поддерживаемому Java-профилю")
-        if self.retry_from is not None:
-            raise CaseError("--retry-from поддерживает проверки, сгенерированные для Python")
-        self.event("test_profile_selected", profile="transaction_stats")
-        plan = transactions.test_plan(
-            self.candidate / "tests", java_type, ASSETS / "runtime/java17",
-        )
-        validate_checks(plan)
-        write_json(self.run_dir / "test-draft.json", plan)
-        return plan
-
-    def python_checks(self) -> dict:
-        facts = {
-            "instruction": self.instruction,
-            "target": str(self.target),
-            "starter": self.starter,
-        }
-        entrypoint = sorting.entrypoint(self.starter) if self.retry_from is None else None
-        profile = "generic_python"
-        if entrypoint:
-            choice = self.model.ask(
-                "select_test_profile", facts,
-                record(profile={"type": "string", "enum": ["stable_bubble_sort", "generic_python"]}),
-                self.event, output=80,
-            )
-            profile = choice["profile"]
-        self.event("test_profile_selected", profile=profile)
-        if profile == "stable_bubble_sort":
-            plan = sorting.test_plan(self.target, entrypoint, self.starter)
-            validate_checks(plan)
-            write_json(self.run_dir / "test-draft.json", plan)
-            return plan
-        return self.generate_tests(facts)
-
     def generate_tests(self, facts: dict) -> dict:
-        plan = (
-            self.repair_tests(facts)
-            if self.retry_from is not None
-            else self.ask(facts, TEST_SCHEMA, output=4300)
-        )
-        write_json(self.run_dir / "test-draft.json", plan)
-        try:
-            plan = classify_stub_checks(plan, self.starter, self.target)
-            validate_checks(plan)
-        except (CaseError, SyntaxError) as exc:
-            reason = str(exc) if isinstance(exc, CaseError) else "синтаксическая ошибка в тесте"
-            if self.retry_from is not None:
-                raise CaseError(reason) from None
-            self.event("test_plan_retry", reason=reason)
-            plan = self.ask({**facts, "fix": reason}, TEST_SCHEMA, output=4300)
-            write_json(self.run_dir / "test-draft-retry.json", plan)
-            try:
-                plan = classify_stub_checks(plan, self.starter, self.target)
-            except SyntaxError:
-                raise CaseError("синтаксическая ошибка при повторной генерации тестов") from None
-            validate_checks(plan)
+        draft = self.model.ask("plan_tests", facts, PLAN_SCHEMA, self.event, output=1100)
+        plan = {"fail_to_pass": [], "pass_to_pass": [], "anti_cheat": draft["anti_cheat"]}
+        if any(item["id"] == REVIEW_INTEGRITY for item in draft["checks"]):
+            raise CaseError("зарезервированный идентификатор общей проверки артефактов")
+        for item in draft["checks"]:
+            group = "fail_to_pass" if self.kind == "review" else item["group"]
+            plan[group].append({
+                "id": item["id"], "requirements": [item["requirement"]],
+                "criterion": item["criterion"], "code": "",
+            })
+        if self.kind == "review":
+            plan["pass_to_pass"].append({
+                "id": REVIEW_INTEGRITY, "requirements": ["Проверяемые входные артефакты сохраняются при ревью."],
+                "criterion": "Путь и SHA-256 каждого исходного файла совпадают со снимком среды.",
+                "code": (
+                    "from hashlib import sha256\nfrom pathlib import Path\n"
+                    f"for name, expected in {self.source_hashes!r}.items():\n"
+                    "    source = Path('/app') / name\n"
+                    "    assert source.is_file() and sha256(source.read_bytes()).hexdigest() == expected\n"
+                ),
+            })
+        validate_checks(plan)
+        write_json(self.run_dir / "planned-checks.json", draft)
+        prompt = "create_review_check" if self.kind == "review" else f"create_{self.runtime_language}_check"
+        for group in ("fail_to_pass", "pass_to_pass"):
+            for check in plan[group]:
+                if check["code"]:
+                    continue
+                name = check["id"]
+                self.event("generating_check", name=name, group=group)
+                check["code"] = self.write_check(name, prompt, {**facts, "group": group, "check": check})
         return plan
+
+    def write_check(self, name: str, prompt: str, facts: dict) -> str:
+        feedback = {}
+        for attempt in (1, 2):
+            raw = None
+            try:
+                raw = self.model.ask(prompt, {**facts, **feedback}, None, self.event, output=750)
+                body = code_body(raw, self.runtime_language)
+                if prompt == "create_review_check":
+                    review_expression(body)
+                    return body
+                if self.runtime_language == "python":
+                    tree = ast.parse(body)
+                    compile(tree, name, "exec")
+                    has_assertion = any(
+                        isinstance(node, ast.Assert)
+                        or isinstance(node, ast.Raise)
+                        and isinstance(node.exc, ast.Call)
+                        and isinstance(node.exc.func, ast.Name)
+                        and node.exc.func.id == "AssertionError"
+                        for node in ast.walk(tree)
+                    )
+                else:
+                    has_assertion = re.search(r"\b(?:assert|AssertionError)\b", body)
+                if not has_assertion:
+                    raise CaseError("в проверке отсутствует утверждение")
+                return body
+            except (CaseError, SyntaxError) as exc:
+                reason = str(exc) if isinstance(exc, CaseError) else "синтаксическая ошибка Python"
+                if attempt == 2:
+                    raise CaseError(f"проверка {name}: {reason}") from None
+                feedback = {"feedback": reason, "rejected_code": raw}
+                self.event("check_generation_retry", name=name, reason=reason)
 
     def repair_tests(self, facts: dict) -> dict:
         previous = self.retry_from
@@ -384,43 +387,38 @@ class Build:
             or (previous / "repository.json").read_bytes() != (self.run_dir / "repository.json").read_bytes()
         ):
             raise CaseError("повтор требует отчёт о провале проверки того же исходного кейса")
-        config = validate_package(candidate)
+        plan = json.loads((previous / "test-draft.json").read_text(encoding="utf-8"))
+        check_schema(plan, TEST_SCHEMA)
+        validate_checks(plan)
         evidence = {}
         for mode in ("base", "oracle"):
             result = json.loads((previous / f"evidence/{mode}.json").read_text(encoding="utf-8"))
             if not isinstance(result, dict) or not isinstance(result.get("outcomes"), dict):
                 raise CaseError("отсутствуют результаты предыдущей проверки")
             evidence[mode] = result["outcomes"]
-        base, oracle = evidence["base"], evidence["oracle"]
-        plan = json.loads((previous / "test-plan.json").read_text(encoding="utf-8"))
-        check = record(id=STRING, requirements=STRINGS)
-        group_schema = {"type": "array", "items": check}
-        check_schema(plan, record(fail_to_pass=group_schema, pass_to_pass=group_schema))
-        plan["anti_cheat"] = config["metadata"].get("anti_cheat", [])
+        revised = {"fail_to_pass": [], "pass_to_pass": [], "anti_cheat": plan["anti_cheat"]}
         for group in ("fail_to_pass", "pass_to_pass"):
             for check in plan[group]:
                 name = check["id"]
-                if not re.fullmatch(r"[a-z][a-z0-9_]{0,63}", name):
-                    raise CaseError("некорректный идентификатор проверки из предыдущего запуска")
-                old_code = (candidate / "tests/checks" / f"{name}.py").read_text(encoding="utf-8")
-                base_result = base.get(name, "")
-                if not isinstance(base_result, str) or not isinstance(oracle.get(name), str):
-                    raise CaseError("неполный отчёт о результатах предыдущей проверки")
-                expected_base = (
-                    base_result == "passed" if group == "pass_to_pass" else base_result.startswith("failed:")
-                )
-                if expected_base and oracle.get(name) == "passed":
-                    check["code"] = old_code
+                base = evidence["base"].get(name)
+                oracle = evidence["oracle"].get(name)
+                if not isinstance(base, str) or not isinstance(oracle, str):
+                    raise CaseError("неполный отчёт предыдущей проверки")
+                if oracle == "passed" and (base == "passed" or base.startswith("failed:")):
+                    observed = "pass_to_pass" if base == "passed" else "fail_to_pass"
+                    if observed != group:
+                        self.event("check_group_corrected", name=name, group=observed)
+                    revised[observed].append(check)
                     continue
                 self.event("retrying_check", name=name, group=group)
-                answer = self.model.ask("repair_test", {
-                    **facts, "name": name, "group": group, "requirements": check["requirements"],
-                    "previous_code": old_code, "base_outcome": base_result,
-                    "oracle_outcome": oracle.get(name),
-                }, record(code=STRING), self.event, output=1600)
-                check["code"] = answer["code"]
-        check_schema(plan, TEST_SCHEMA)
-        return plan
+                if name == REVIEW_INTEGRITY:
+                    raise CaseError("эталон изменил входные артефакты задачи на ревью")
+                prompt = "create_review_check" if self.kind == "review" else "repair_test"
+                check["code"] = self.write_check(name, prompt, {
+                    **facts, "group": group, "check": check, "base_outcome": base, "oracle_outcome": oracle,
+                })
+                revised[group].append(check)
+        return revised
 
     def create_dockerfile(self) -> None:
         self.copy_runtime("Dockerfile", "environment/Dockerfile")
@@ -429,32 +427,59 @@ class Build:
         self.copy_runtime("test.sh", "tests/test.sh", executable=True)
 
     def prepare_solution(self) -> None:
-        name = self.roles.reference
-        if name is None:
-            raise CaseError("нет единственного предоставленного эталона для целевого файла")
-        content = self.source.read(name, limit=65_536)
-        suffix = SUFFIX[self.language]
-        if PurePosixPath(name).suffix != suffix:
-            fence = "python|py" if self.language == "python" else "java"
-            blocks = re.findall(rf"(?ms)^```(?:{fence})[ \t]*\r?\n(.*?)^```[ \t]*\r?$", content.decode("utf-8"))
-            if len(blocks) != 1:
-                raise CaseError(f"нужен один блок кода {self.language} или файл reference{suffix}")
-            content = blocks[0].encode("utf-8")
-        if self.language == "python":
-            try:
-                compile(content, str(self.target), "exec")
-            except SyntaxError:
-                raise CaseError("у предоставленного эталона ошибка синтаксиса") from None
-        if not content.strip():
-            raise CaseError("предоставленный эталон пуст")
         solution = self.candidate / "solution"
         solution.mkdir()
-        (solution / f"reference{suffix}").write_bytes(content)
+        name = self.roles.reference
+        source_files = self.roles.reference_files
+        if name and source_files:
+            raise CaseError("переданы два формата эталонного решения")
+        if source_files:
+            references = {
+                transfer_path(filename.removeprefix(self.roles.reference_prefix)): filename
+                for filename in source_files
+            }
+            if not references.keys() <= set(self.targets):
+                raise CaseError("эталон содержит файлы за пределами результата задачи")
+            if any(path not in self.source_paths and path not in references for path in self.targets):
+                raise CaseError("в эталоне отсутствует обязательный новый файл")
+        elif name and len(self.targets) == 1:
+            references = {self.targets[0]: name}
+        else:
+            raise CaseError("нужен предоставленный эталон или каталог reference/ для нескольких файлов")
+        commands = ["#!/bin/sh", "set -eu"]
+        provenance = {}
+        for target, source in references.items():
+            content = self.source.read(source)
+            if not source_files and PurePosixPath(source).suffix != target.suffix:
+                tag = {".py": "python|py", ".java": "java", ".json": "json"}.get(target.suffix)
+                if tag is not None:
+                    text = content.decode("utf-8")
+                    blocks = re.findall(rf"(?ms)^```(?:{tag})[ \t]*\r?\n(.*?)^```[ \t]*\r?$", text)
+                    if len(blocks) == 1:
+                        content = blocks[0].encode("utf-8")
+                    elif blocks:
+                        raise CaseError("ожидался один блок эталонного кода или отдельный файл")
+            if not content.strip():
+                raise CaseError("предоставленный эталон пуст")
+            if target.suffix == ".json":
+                json.loads(content)
+            if target.suffix == ".py":
+                try:
+                    compile(content, str(target), "exec")
+                except SyntaxError:
+                    raise CaseError("у предоставленного эталона ошибка синтаксиса") from None
+            relative = PurePosixPath("files") / target if source_files else PurePosixPath(f"reference{target.suffix}")
+            saved = solution / relative
+            saved.parent.mkdir(parents=True, exist_ok=True)
+            saved.write_bytes(content)
+            mounted = PurePosixPath("/app") / target
+            commands.append(f"mkdir -p {shlex.quote(str(mounted.parent))}")
+            commands.append(f"cp {shlex.quote(str(PurePosixPath('/solution') / relative))} {shlex.quote(str(mounted))}")
+            provenance[str(target)] = {"source": source, "sha256": sha256(content).hexdigest()}
         solve = solution / "solve.sh"
-        target = shlex.quote(str(PurePosixPath("/app") / self.target))
-        solve.write_text(f"#!/bin/sh\nset -eu\ncp /solution/reference{suffix} {target}\n", encoding="utf-8")
+        solve.write_text("\n".join(commands) + "\n", encoding="utf-8")
         solve.chmod(0o755)
-        write_json(self.run_dir / "solution.json", {"source": name, "sha256": sha256(content).hexdigest()})
+        write_json(self.run_dir / "solution.json", provenance)
 
     def write_task_config(self) -> None:
         metadata_file = parse_config(self.metadata_path)
@@ -472,6 +497,6 @@ class Build:
 
     def copy_runtime(self, asset: str, name: str, *, executable: bool = False) -> None:
         path = self.candidate / name
-        path.write_bytes(runtime_asset(self.language, asset).read_bytes())
+        path.write_bytes(runtime_asset(self.runtime_language, asset).read_bytes())
         if executable:
             path.chmod(0o755)
