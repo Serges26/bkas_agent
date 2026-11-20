@@ -100,19 +100,30 @@ def classify_stub_checks(plan: dict, starter: str, filename: PurePosixPath) -> d
         return plan
     functions = {function.name for function in public}
     corrected = dict(plan, fail_to_pass=[], pass_to_pass=[])
-    for check in plan["fail_to_pass"] + plan["pass_to_pass"]:
-        tree = ast.parse(check["code"])
-        direct = set()
-        modules = set()
-        for node in ast.walk(tree):
-            if isinstance(node, ast.ImportFrom) and node.module == module:
-                direct.update(alias.asname or alias.name for alias in node.names if alias.name in functions)
-            if isinstance(node, ast.Import):
-                modules.update(alias.asname or alias.name for alias in node.names if alias.name == module)
-        calls = {ast.unparse(node.func) for node in ast.walk(tree) if isinstance(node, ast.Call)}
-        qualified = {f"{alias}.{name}" for alias in modules for name in functions}
-        group = "fail_to_pass" if calls.intersection(direct | qualified) else "pass_to_pass"
-        corrected[group].append(check)
+    for declared in ("fail_to_pass", "pass_to_pass"):
+        for check in plan[declared]:
+            tree = ast.parse(check["code"])
+            if any(
+                isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name in functions
+                for node in tree.body
+            ):
+                raise CaseError("сгенерированный тест повторно объявляет целевую функцию")
+            direct = set()
+            modules = set()
+            for node in ast.walk(tree):
+                if isinstance(node, ast.ImportFrom) and node.module == module:
+                    direct.update(alias.asname or alias.name for alias in node.names if alias.name in functions)
+                if isinstance(node, ast.Import):
+                    modules.update(alias.asname or alias.name for alias in node.names if alias.name == module)
+            calls = {ast.unparse(node.func) for node in ast.walk(tree) if isinstance(node, ast.Call)}
+            qualified = {f"{alias}.{name}" for alias in modules for name in functions}
+            if calls.intersection(direct | qualified):
+                group = "fail_to_pass"
+            elif calls.intersection({"ast.parse", "inspect.signature", "callable"}):
+                group = "pass_to_pass"
+            else:
+                group = declared
+            corrected[group].append(check)
     return corrected
 
 

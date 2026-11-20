@@ -162,6 +162,14 @@ class PipelineTest(unittest.TestCase):
         self.assertEqual(classified["fail_to_pass"], [runtime])
         self.assertEqual(classified["pass_to_pass"], [structural])
 
+    def test_rejects_check_that_redefines_the_target(self):
+        plan = {
+            "fail_to_pass": [{"code": "def convert(s): return s\nassert convert('a') == 'a'"}],
+            "pass_to_pass": [],
+        }
+        with self.assertRaisesRegex(CaseError, "повторно объявляет"):
+            classify_stub_checks(plan, STARTER.decode(), PurePosixPath("convert.py"))
+
     def test_validates_groups_after_classification(self):
         plan = {
             "fail_to_pass": [
