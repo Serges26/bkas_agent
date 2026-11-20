@@ -13,7 +13,7 @@ from zipfile import BadZipFile
 
 from .format import parse_config, section, validate_metadata, validate_package, write_config
 from .inputs import CaseError, Input, context_paths, new_file_from_context, transfer_path
-from .ollama import Ollama, STRING, STRINGS, record
+from .ollama import Ollama, STRING, STRINGS, check_schema, record
 
 ASSETS = Path(__file__).parent
 CASE_SCHEMA = record(
@@ -117,13 +117,17 @@ def classify_stub_checks(plan: dict, starter: str, filename: PurePosixPath) -> d
 
 
 class Build:
-    def __init__(self, source: Input, run_dir: Path, metadata: Path, extra_rules: list[Path], model: Ollama):
+    def __init__(
+        self, source: Input, run_dir: Path, metadata: Path, extra_rules: list[Path],
+        model: Ollama, retry_from: Path | None = None,
+    ):
         self.source = source
         self.run_dir = run_dir
         self.candidate = run_dir / "candidate"
         self.metadata_path = metadata
         self.extra_rules = extra_rules
         self.model = model
+        self.retry_from = retry_from
         self.stage = None
 
     def event(self, event: str, **fields) -> None:
@@ -272,13 +276,19 @@ class Build:
             "target": str(self.target),
             "starter": self.starter,
         }
-        plan = self.ask(facts, TEST_SCHEMA, output=4300)
+        plan = (
+            self.repair_tests(facts)
+            if self.retry_from is not None
+            else self.ask(facts, TEST_SCHEMA, output=4300)
+        )
         write_json(self.run_dir / "test-draft.json", plan)
         try:
             plan = classify_stub_checks(plan, self.starter, self.target)
             validate_checks(plan)
         except (CaseError, SyntaxError) as exc:
             reason = str(exc) if isinstance(exc, CaseError) else "синтаксическая ошибка в тесте"
+            if self.retry_from is not None:
+                raise CaseError(reason) from None
             self.event("test_plan_retry", reason=reason)
             plan = self.ask({**facts, "fix": reason}, TEST_SCHEMA, output=4300)
             write_json(self.run_dir / "test-draft-retry.json", plan)
@@ -304,6 +314,54 @@ class Build:
             for group in self.test_names
         })
         self.copy_runtime("runner.py", "tests/runner.py")
+
+    def repair_tests(self, facts: dict) -> dict:
+        previous = self.retry_from
+        candidate = previous / "candidate"
+        status = json.loads((previous / "status.json").read_text(encoding="utf-8"))
+        if (
+            not isinstance(status, dict) or status.get("status") != "verification_failed"
+            or (candidate / "instruction.md").read_bytes() != (self.candidate / "instruction.md").read_bytes()
+            or (previous / "repository.json").read_bytes() != (self.run_dir / "repository.json").read_bytes()
+        ):
+            raise CaseError("повтор требует отчёт о провале проверки того же исходного кейса")
+        config = validate_package(candidate)
+        evidence = {}
+        for mode in ("base", "oracle"):
+            result = json.loads((previous / f"evidence/{mode}.json").read_text(encoding="utf-8"))
+            if not isinstance(result, dict) or not isinstance(result.get("outcomes"), dict):
+                raise CaseError("отсутствуют результаты предыдущей проверки")
+            evidence[mode] = result["outcomes"]
+        base, oracle = evidence["base"], evidence["oracle"]
+        plan = json.loads((previous / "test-plan.json").read_text(encoding="utf-8"))
+        check = record(id=STRING, requirements=STRINGS)
+        group_schema = {"type": "array", "items": check}
+        check_schema(plan, record(fail_to_pass=group_schema, pass_to_pass=group_schema))
+        plan["anti_cheat"] = config["metadata"].get("anti_cheat", [])
+        for group in ("fail_to_pass", "pass_to_pass"):
+            for check in plan[group]:
+                name = check["id"]
+                if not re.fullmatch(r"[a-z][a-z0-9_]{0,63}", name):
+                    raise CaseError("некорректный идентификатор проверки из предыдущего запуска")
+                old_code = (candidate / "tests/checks" / f"{name}.py").read_text(encoding="utf-8")
+                base_result = base.get(name, "")
+                if not isinstance(base_result, str) or not isinstance(oracle.get(name), str):
+                    raise CaseError("неполный отчёт о результатах предыдущей проверки")
+                expected_base = (
+                    base_result == "passed" if group == "pass_to_pass" else base_result.startswith("failed:")
+                )
+                if expected_base and oracle.get(name) == "passed":
+                    check["code"] = old_code
+                    continue
+                self.event("retrying_check", name=name, group=group)
+                answer = self.model.ask("repair_test", {
+                    **facts, "name": name, "group": group, "requirements": check["requirements"],
+                    "previous_code": old_code, "base_outcome": base_result,
+                    "oracle_outcome": oracle.get(name),
+                }, record(code=STRING), self.event, output=1600)
+                check["code"] = answer["code"]
+        check_schema(plan, TEST_SCHEMA)
+        return plan
 
     def create_dockerfile(self) -> None:
         self.copy_runtime("Dockerfile", "environment/Dockerfile")

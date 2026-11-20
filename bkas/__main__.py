@@ -26,6 +26,7 @@ def parser() -> argparse.ArgumentParser:
         command.add_argument("--source", help="исходный подкаталог каталога или ZIP")
     build.add_argument("--metadata", type=Path, required=True, help="подтверждённые метаданные TOML")
     build.add_argument("--rules", action="append", default=[], type=Path)
+    build.add_argument("--retry-from", type=Path, help="перегенерировать провалившиеся проверки того же кейса")
     build.add_argument("--runs", default=PROJECT / "runs", type=Path)
     build.add_argument("--model", default=Ollama.model)
     build.add_argument("--ollama", default=Ollama.url)
@@ -49,7 +50,7 @@ def build_case(args) -> None:
     with Input.open(args.input, args.source) as source:
         if source.archive is None and run_dir.is_relative_to(source.root.resolve()):
             raise CaseError("каталог запуска должен быть вне исходной папки")
-        build = Build(source, run_dir, args.metadata, args.rules, model)
+        build = Build(source, run_dir, args.metadata, args.rules, model, retry_from=args.retry_from)
         print(f"run: {run_dir}", flush=True)
         candidate = build.run()
     if args.assemble_only:

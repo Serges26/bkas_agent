@@ -53,6 +53,9 @@ class Model:
         if stage == "study_rules":
             assert "RULE_SENTINEL" in record
             return {"applicable": ["use the standard library"], "conflicts": []}
+        if stage == "repair_test":
+            assert facts["name"] == "uppercase"
+            return {"code": "from convert import convert\nassert convert('X') == 'x'"}
         if stage == "create_tests":
             assert (self.candidate / "instruction.md").is_file()
             assert (self.candidate / "environment/repo/convert.py").read_bytes() == STARTER
@@ -111,6 +114,34 @@ class PipelineTest(unittest.TestCase):
             (output / "tests/test.sh").chmod(0o644)
             with self.assertRaisesRegex(CaseError, "исполняемым"):
                 validate_package(output)
+
+    def test_retry_repairs_only_rejected_checks_and_keeps_order(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            source, metadata = self.prepare(root, reference=True)
+            before, after = root / "before", root / "after"
+            with Input.open(source) as inputs:
+                original = Build(inputs, before, metadata, [], Model(before / "candidate")).run()
+            evidence = before / "evidence"
+            evidence.mkdir()
+            (before / "status.json").write_text('{"status": "verification_failed"}')
+            (evidence / "base.json").write_text(
+                '{"outcomes": {"uppercase": "failed:Error", "empty": "failed:Error", "api": "passed"}}'
+            )
+            (evidence / "oracle.json").write_text(
+                '{"outcomes": {"uppercase": "failed:Error", "empty": "passed", "api": "passed"}}'
+            )
+            model = Model(after / "candidate")
+            with Input.open(source) as inputs:
+                repaired = Build(inputs, after, metadata, [], model, retry_from=before).run()
+            self.assertEqual(model.calls, ["study_case", "study_rules", "repair_test"])
+            self.assertIn("convert('X')", (repaired / "tests/checks/uppercase.py").read_text())
+            self.assertEqual(
+                (repaired / "tests/checks/empty.py").read_bytes(),
+                (original / "tests/checks/empty.py").read_bytes(),
+            )
+            trace = [json.loads(line) for line in (after / "events.jsonl").read_text().splitlines()]
+            self.assertEqual([event["stage"] for event in trace if event["event"] == "completed"], ORDER)
 
     def test_missing_reference_stops_on_eighth_step(self):
         with TemporaryDirectory() as temp:
