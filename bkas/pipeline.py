@@ -11,6 +11,7 @@ import shlex
 from time import monotonic
 from zipfile import BadZipFile
 
+from . import sorting
 from .format import parse_config, section, validate_metadata, validate_package, write_config
 from .inputs import CaseError, Input, context_paths, new_file_from_context, transfer_path
 from .ollama import Ollama, STRING, STRINGS, check_schema, record
@@ -287,6 +288,41 @@ class Build:
             "target": str(self.target),
             "starter": self.starter,
         }
+        profile = "generic_python"
+        entrypoint = sorting.entrypoint(self.starter) if self.retry_from is None else None
+        if entrypoint:
+            choice = self.model.ask(
+                "select_test_profile", facts,
+                record(profile={"type": "string", "enum": ["stable_bubble_sort", "generic_python"]}),
+                self.event, output=80,
+            )
+            profile = choice["profile"]
+        self.event("test_profile_selected", profile=profile)
+        if profile == "stable_bubble_sort":
+            plan = sorting.test_plan(self.target, entrypoint, self.starter)
+            validate_checks(plan)
+            write_json(self.run_dir / "test-draft.json", plan)
+        else:
+            plan = self.generate_tests(facts)
+        suite = self.candidate / "tests"
+        checks_path = suite / "checks"
+        checks_path.mkdir(parents=True)
+        self.test_names = {}
+        for group in ("fail_to_pass", "pass_to_pass"):
+            self.test_names[group] = []
+            for check in plan[group]:
+                name = check["id"]
+                (checks_path / f"{name}.py").write_text(with_lf(check["code"]), encoding="utf-8")
+                self.test_names[group].append(name)
+        self.anti_cheat = plan["anti_cheat"]
+        write_json(suite / "plan.json", self.test_names)
+        write_json(self.run_dir / "test-plan.json", {
+            group: [{key: value for key, value in check.items() if key != "code"} for check in plan[group]]
+            for group in self.test_names
+        })
+        self.copy_runtime("runner.py", "tests/runner.py")
+
+    def generate_tests(self, facts: dict) -> dict:
         plan = (
             self.repair_tests(facts)
             if self.retry_from is not None
@@ -308,23 +344,7 @@ class Build:
             except SyntaxError:
                 raise CaseError("синтаксическая ошибка при повторной генерации тестов") from None
             validate_checks(plan)
-        suite = self.candidate / "tests"
-        checks_path = suite / "checks"
-        checks_path.mkdir(parents=True)
-        self.test_names = {}
-        for group in ("fail_to_pass", "pass_to_pass"):
-            self.test_names[group] = []
-            for check in plan[group]:
-                name = check["id"]
-                (checks_path / f"{name}.py").write_text(with_lf(check["code"]), encoding="utf-8")
-                self.test_names[group].append(name)
-        self.anti_cheat = plan["anti_cheat"]
-        write_json(suite / "plan.json", self.test_names)
-        write_json(self.run_dir / "test-plan.json", {
-            group: [{key: value for key, value in check.items() if key != "code"} for check in plan[group]]
-            for group in self.test_names
-        })
-        self.copy_runtime("runner.py", "tests/runner.py")
+        return plan
 
     def repair_tests(self, facts: dict) -> dict:
         previous = self.retry_from

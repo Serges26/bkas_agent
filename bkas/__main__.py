@@ -37,6 +37,8 @@ def parser() -> argparse.ArgumentParser:
     test = sub.add_parser("verify", help="повторить прямую Docker-проверку сгенерированного Python-пакета")
     test.add_argument("task", type=Path)
     test.add_argument("--evidence", required=True, type=Path)
+    for command in (build, test):
+        command.add_argument("--controls", type=Path, help="каталог заведомо неверных Python-реализаций")
     return cli
 
 
@@ -45,6 +47,8 @@ def report(event: str, **fields) -> None:
 
 
 def build_case(args) -> None:
+    if args.assemble_only and args.controls is not None:
+        raise CaseError("--controls требует Docker-проверку")
     run_dir = args.runs.resolve() / uuid4().hex
     model = Ollama(args.model, args.ollama, args.num_ctx)
     with Input.open(args.input, args.source) as source:
@@ -57,7 +61,7 @@ def build_case(args) -> None:
         print(f"candidate: {candidate}")
         return
     try:
-        verify(candidate, run_dir / "evidence", build.event)
+        verify(candidate, run_dir / "evidence", build.event, controls=args.controls)
     except (CaseError, OSError) as exc:
         reason = str(exc) if isinstance(exc, CaseError) else f"ошибка проверки ({type(exc).__name__})"
         build.event("verification_failed", reason=reason)
@@ -85,7 +89,7 @@ def main() -> int:
             config = validate_package(args.task)
             report("structure_valid", task=config["task"]["name"])
         elif args.command == "verify":
-            verify(args.task, args.evidence, report)
+            verify(args.task, args.evidence, report, controls=args.controls)
             report("verified", evidence=str(args.evidence.resolve()))
         else:
             build_case(args)

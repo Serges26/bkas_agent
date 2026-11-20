@@ -191,6 +191,14 @@ class PipelineTest(unittest.TestCase):
         with self.assertRaisesRegex(CaseError, "использует время"):
             validate_checks(plan)
 
+    def test_controls_must_fail_a_check_with_no_infrastructure_error(self):
+        plan = {"fail_to_pass": ["behavior"], "pass_to_pass": ["interface"]}
+        check_outcomes("control", "0", {"behavior": "failed:AssertionError", "interface": "passed"}, plan)
+        with self.assertRaisesRegex(CaseError, "прошла весь verifier"):
+            check_outcomes("control", "1", {"behavior": "passed", "interface": "passed"}, plan)
+        with self.assertRaisesRegex(CaseError, "завершилась ошибкой"):
+            check_outcomes("control", "0", {"behavior": "error:timeout", "interface": "passed"}, plan)
+
     def test_checks_require_correct_categories_and_no_environment_errors(self):
         plan = {"fail_to_pass": ["f1", "f2"], "pass_to_pass": ["p1"]}
         outcomes = {"f1": "failed:NotImplementedError", "f2": "failed:AssertionError", "p1": "passed"}

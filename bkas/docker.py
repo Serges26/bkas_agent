@@ -4,7 +4,9 @@ import json
 import math
 from pathlib import Path
 import re
+import shutil
 import subprocess
+from tempfile import TemporaryDirectory
 from uuid import uuid4
 
 from .format import validate_package
@@ -64,15 +66,20 @@ def check_outcomes(mode: str, reward: str, outcomes: object, plan: dict) -> None
     for name, outcome in outcomes.items():
         if not isinstance(outcome, str) or not (outcome == "passed" or outcome.startswith("failed:")):
             raise CaseError(f"{mode}: проверка {name} завершилась ошибкой")
-        should_pass = mode == "oracle" or name in plan["pass_to_pass"]
-        if (outcome == "passed") != should_pass:
-            raise CaseError(f"{mode}: проверка {name} не подтвердила заявленную группу")
+        if mode != "control":
+            should_pass = mode == "oracle" or name in plan["pass_to_pass"]
+            if (outcome == "passed") != should_pass:
+                raise CaseError(f"{mode}: проверка {name} не подтвердила заявленную группу")
+    if mode == "control" and all(outcome == "passed" for outcome in outcomes.values()):
+        raise CaseError("контрольная реализация прошла весь verifier")
     expected_reward = "1" if mode == "oracle" else "0"
     if reward != expected_reward:
         raise CaseError(f"{mode}: reward расходится с фактическими результатами")
 
 
-def run_trial(root: Path, tag: str, mode: str, timeout: float) -> tuple[str, dict]:
+def run_trial(
+    root: Path, tag: str, mode: str, timeout: float, *, solution: Path | None = None,
+) -> tuple[str, dict]:
     name = f"bkas-trial-{uuid4().hex}"
     args = [
         "run", "--rm", "--name", name, "--pull", "never", "--network", "none",
@@ -82,8 +89,9 @@ def run_trial(root: Path, tag: str, mode: str, timeout: float) -> tuple[str, dic
         "--tmpfs", "/logs:rw,mode=0700", "--mount", f"type=bind,source={root / 'tests'},target=/tests,readonly",
     ]
     script = ""
-    if mode == "oracle":
-        args.extend(["--mount", f"type=bind,source={root / 'solution'},target=/solution,readonly"])
+    if mode == "oracle" or solution is not None:
+        mount = solution if solution is not None else root / "solution"
+        args.extend(["--mount", f"type=bind,source={mount},target=/solution,readonly"])
         script = "/solution/solve.sh\n"
     script += "/tests/test.sh\ncat /logs/verifier/reward.txt /logs/verifier/outcomes.json\n"
     try:
@@ -103,10 +111,42 @@ def run_trial(root: Path, tag: str, mode: str, timeout: float) -> tuple[str, dic
         raise CaseError(f"{mode}: некорректный отчёт проверок") from None
 
 
-def verify(root: Path, evidence: Path, log) -> None:
+def run_controls(
+    root: Path, controls: Path, evidence: Path, tag: str, timeout: float, plan: dict, log,
+) -> None:
+    alternatives = sorted(controls.glob("*.py"))
+    if not alternatives or any(not path.is_file() or path.is_symlink() for path in alternatives):
+        raise CaseError("в каталоге контрольных решений нужны обычные файлы .py")
+    reports = {}
+    rejected = []
+    with TemporaryDirectory(prefix="control-", dir=evidence) as temp:
+        solution = Path(temp) / "solution"
+        shutil.copytree(root / "solution", solution)
+        for alternative in alternatives:
+            shutil.copyfile(alternative, solution / "reference.py")
+            report = {}
+            try:
+                reward, outcomes = run_trial(root, tag, "control", timeout, solution=solution)
+                report.update(reward=reward, outcomes=outcomes)
+                check_outcomes("control", reward, outcomes, plan)
+            except CaseError as exc:
+                report.update(status="rejected_run", reason=str(exc))
+                rejected.append(alternative.name)
+            else:
+                report["status"] = "control_rejected"
+            reports[alternative.name] = report
+            log("docker_control", file=alternative.name, status=report["status"])
+    write_json(evidence / "controls.json", reports)
+    if rejected:
+        raise CaseError("проверка контрольных реализаций не пройдена: " + ", ".join(rejected))
+
+
+def verify(root: Path, evidence: Path, log, *, controls: Path | None = None) -> None:
     root = root.resolve()
-    if "," in str(root) or any(character in str(root) for character in "\r\n"):
-        raise CaseError("путь корзины содержит символы, несовместимые с Docker --mount")
+    evidence = evidence.resolve()
+    for path in (root, evidence):
+        if any(character in str(path) for character in ",\r\n"):
+            raise CaseError("путь запуска содержит символы, несовместимые с Docker --mount")
     config = validate_package(root)
     metadata = config["metadata"]
     if metadata["language"] != "python":
@@ -142,6 +182,8 @@ def verify(root: Path, evidence: Path, log) -> None:
                 log("docker_trial_passed", mode=mode, reward=int(reward), tested=len(outcomes))
         if rejections:
             raise CaseError(" | ".join(rejections))
+        if controls is not None:
+            run_controls(root, controls, evidence, tag, timeout, plan, log)
     finally:
         try:
             docker(["image", "rm", tag], 15)
