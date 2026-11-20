@@ -11,7 +11,7 @@ from uuid import uuid4
 
 from .format import validate_package
 from .inputs import CaseError
-from .pipeline import ASSETS, write_json
+from .pipeline import SUFFIX, runtime_asset, write_json
 
 
 def docker(args: list[str], timeout: float) -> str:
@@ -112,18 +112,18 @@ def run_trial(
 
 
 def run_controls(
-    root: Path, controls: Path, evidence: Path, tag: str, timeout: float, plan: dict, log,
+    root: Path, controls: Path, evidence: Path, tag: str, timeout: float, plan: dict, suffix: str, log,
 ) -> None:
-    alternatives = sorted(controls.glob("*.py"))
+    alternatives = sorted(controls.glob(f"*{suffix}"))
     if not alternatives or any(not path.is_file() or path.is_symlink() for path in alternatives):
-        raise CaseError("в каталоге контрольных решений нужны обычные файлы .py")
+        raise CaseError(f"в каталоге контрольных решений нужны обычные файлы {suffix}")
     reports = {}
     rejected = []
     with TemporaryDirectory(prefix="control-", dir=evidence) as temp:
         solution = Path(temp) / "solution"
         shutil.copytree(root / "solution", solution)
         for alternative in alternatives:
-            shutil.copyfile(alternative, solution / "reference.py")
+            shutil.copyfile(alternative, solution / f"reference{suffix}")
             report = {}
             try:
                 reward, outcomes = run_trial(root, tag, "control", timeout, solution=solution)
@@ -149,12 +149,13 @@ def verify(root: Path, evidence: Path, log, *, controls: Path | None = None) -> 
             raise CaseError("путь запуска содержит символы, несовместимые с Docker --mount")
     config = validate_package(root)
     metadata = config["metadata"]
-    if metadata["language"] != "python":
-        raise CaseError("проверка Docker реализована для Python-пакетов генератора")
+    language = metadata["language"]
+    if language not in SUFFIX:
+        raise CaseError("для языка пакета не реализована Docker-проверка")
     plan = check_plan(root, metadata)
     for asset, file in (("Dockerfile", "environment/Dockerfile"), ("test.sh", "tests/test.sh"), ("runner.py", "tests/runner.py")):
         target = root / file
-        if not target.is_file() or target.read_bytes() != (ASSETS / "runtime" / asset).read_bytes():
+        if not target.is_file() or target.read_bytes() != runtime_asset(language, asset).read_bytes():
             raise CaseError("пакет использует неизвестный Dockerfile или запуск verifier")
     timeout = min(float(config["verifier"]["timeout_sec"]), 300)
     build_timeout = config["environment"].get("build_timeout_sec", 300)
@@ -183,7 +184,7 @@ def verify(root: Path, evidence: Path, log, *, controls: Path | None = None) -> 
         if rejections:
             raise CaseError(" | ".join(rejections))
         if controls is not None:
-            run_controls(root, controls, evidence, tag, timeout, plan, log)
+            run_controls(root, controls, evidence, tag, timeout, plan, SUFFIX[language], log)
     finally:
         try:
             docker(["image", "rm", tag], 15)

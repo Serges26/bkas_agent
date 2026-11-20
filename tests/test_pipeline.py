@@ -4,6 +4,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from bkas.docker import check_outcomes
+from bkas.transactions import subject
 from bkas.format import validate_package
 from bkas.inputs import CaseError, Input
 from bkas.pipeline import Build, classify_stub_checks, validate_checks
@@ -198,6 +199,24 @@ class PipelineTest(unittest.TestCase):
             check_outcomes("control", "1", {"behavior": "passed", "interface": "passed"}, plan)
         with self.assertRaisesRegex(CaseError, "завершилась ошибкой"):
             check_outcomes("control", "0", {"behavior": "error:timeout", "interface": "passed"}, plan)
+
+    def test_java_profile_derives_type_from_source(self):
+        starter = """
+            package demo.ledger;
+            public final class LedgerMetrics {
+                public static long total(List<Long> items) {}
+                public static long max(List<Long> items) {}
+                public static long min(List<Long> items) {}
+                public static int countAbove(List<Long> items, long limit) {}
+                public static List<Long> incomes(List<Long> items) {}
+                public static String formatRub(long cents) {}
+            }
+        """
+        contract = "ArithmeticException, IllegalArgumentException, Long.MIN_VALUE and Long.MAX_VALUE"
+        filename = PurePosixPath("src/demo/ledger/LedgerMetrics.java")
+        self.assertEqual(subject(starter, filename, contract), "demo.ledger.LedgerMetrics")
+        self.assertIsNone(subject(starter.replace("int countAbove", "long countAbove"), filename, contract))
+        self.assertIsNone(subject(starter, filename, "Unspecified edge cases"))
 
     def test_checks_require_correct_categories_and_no_environment_errors(self):
         plan = {"fail_to_pass": ["f1", "f2"], "pass_to_pass": ["p1"]}

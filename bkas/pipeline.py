@@ -11,12 +11,13 @@ import shlex
 from time import monotonic
 from zipfile import BadZipFile
 
-from . import sorting
+from . import sorting, transactions
 from .format import parse_config, section, validate_metadata, validate_package, write_config
 from .inputs import CaseError, Input, context_paths, new_file_from_context, transfer_path
 from .ollama import Ollama, STRING, STRINGS, check_schema, record
 
 ASSETS = Path(__file__).parent
+SUFFIX = {"python": ".py", "java": ".java"}
 CASE_SCHEMA = record(
     language={"type": "string", "enum": ["python", "java", "javascript", "typescript", "sql", "other"]},
     title=STRING, goal=STRING, targets=STRINGS,
@@ -33,6 +34,13 @@ STAGES = (
     "study_case", "study_rules", "write_instruction", "prepare_repository", "create_tests",
     "create_dockerfile", "create_test_script", "prepare_solution", "write_task_config",
 )
+
+
+def runtime_asset(language: str, filename: str) -> Path:
+    runtime = ASSETS / "runtime"
+    if language == "java" and filename != "runner.py":
+        runtime /= "java17"
+    return runtime / filename
 
 
 def write_json(path: Path, value) -> None:
@@ -225,7 +233,8 @@ class Build:
             "bkas_rules": self.rules, "case_rules": self.case_rules,
             "sources": list(supplied),
         })
-        if self.spec["language"].strip().lower() != "python":
+        self.language = self.spec["language"]
+        if self.language not in SUFFIX:
             raise CaseError("для языка кейса ещё нет адаптера тестирования")
 
     def write_instruction(self) -> None:
@@ -263,14 +272,16 @@ class Build:
             files = {path: contents}
             provenance = {str(path): self.roles.context}
         targets = [transfer_path(name) for name in self.spec["targets"]]
-        if len(targets) != 1 or targets[0] not in files or targets[0].suffix != ".py":
-            raise CaseError("начальный Python-профиль требует один существующий целевой файл .py")
+        suffix = SUFFIX[self.language]
+        if len(targets) != 1 or targets[0] not in files or targets[0].suffix != suffix:
+            raise CaseError(f"профиль требует один существующий целевой файл {suffix}")
         self.target = targets[0]
         self.starter = files[self.target].decode("utf-8")
-        try:
-            compile(self.starter, str(self.target), "exec")
-        except SyntaxError:
-            raise CaseError("у целевого стартового файла ошибка синтаксиса") from None
+        if self.language == "python":
+            try:
+                compile(self.starter, str(self.target), "exec")
+            except SyntaxError:
+                raise CaseError("у целевого стартового файла ошибка синтаксиса") from None
         for path, contents in files.items():
             if path.parts[0] in {"tests", "solution", "verifier"}:
                 raise CaseError("файл проверки или решения в составе стартового репозитория")
@@ -283,27 +294,7 @@ class Build:
         })
 
     def create_tests(self) -> None:
-        facts = {
-            "instruction": self.instruction,
-            "target": str(self.target),
-            "starter": self.starter,
-        }
-        profile = "generic_python"
-        entrypoint = sorting.entrypoint(self.starter) if self.retry_from is None else None
-        if entrypoint:
-            choice = self.model.ask(
-                "select_test_profile", facts,
-                record(profile={"type": "string", "enum": ["stable_bubble_sort", "generic_python"]}),
-                self.event, output=80,
-            )
-            profile = choice["profile"]
-        self.event("test_profile_selected", profile=profile)
-        if profile == "stable_bubble_sort":
-            plan = sorting.test_plan(self.target, entrypoint, self.starter)
-            validate_checks(plan)
-            write_json(self.run_dir / "test-draft.json", plan)
-        else:
-            plan = self.generate_tests(facts)
+        plan = self.java_checks() if self.language == "java" else self.python_checks()
         suite = self.candidate / "tests"
         checks_path = suite / "checks"
         checks_path.mkdir(parents=True)
@@ -321,6 +312,43 @@ class Build:
             for group in self.test_names
         })
         self.copy_runtime("runner.py", "tests/runner.py")
+
+    def java_checks(self) -> dict:
+        java_type = transactions.subject(self.starter, self.target, self.instruction)
+        if java_type is None:
+            raise CaseError("контракт задачи не соответствует поддерживаемому Java-профилю")
+        if self.retry_from is not None:
+            raise CaseError("--retry-from поддерживает проверки, сгенерированные для Python")
+        self.event("test_profile_selected", profile="transaction_stats")
+        plan = transactions.test_plan(
+            self.candidate / "tests", java_type, ASSETS / "runtime/java17",
+        )
+        validate_checks(plan)
+        write_json(self.run_dir / "test-draft.json", plan)
+        return plan
+
+    def python_checks(self) -> dict:
+        facts = {
+            "instruction": self.instruction,
+            "target": str(self.target),
+            "starter": self.starter,
+        }
+        entrypoint = sorting.entrypoint(self.starter) if self.retry_from is None else None
+        profile = "generic_python"
+        if entrypoint:
+            choice = self.model.ask(
+                "select_test_profile", facts,
+                record(profile={"type": "string", "enum": ["stable_bubble_sort", "generic_python"]}),
+                self.event, output=80,
+            )
+            profile = choice["profile"]
+        self.event("test_profile_selected", profile=profile)
+        if profile == "stable_bubble_sort":
+            plan = sorting.test_plan(self.target, entrypoint, self.starter)
+            validate_checks(plan)
+            write_json(self.run_dir / "test-draft.json", plan)
+            return plan
+        return self.generate_tests(facts)
 
     def generate_tests(self, facts: dict) -> dict:
         plan = (
@@ -405,23 +433,26 @@ class Build:
         if name is None:
             raise CaseError("нет единственного предоставленного эталона для целевого файла")
         content = self.source.read(name, limit=65_536)
-        if PurePosixPath(name).suffix != ".py":
-            blocks = re.findall(r"(?ms)^```(?:python|py)[ \t]*\r?\n(.*?)^```[ \t]*\r?$", content.decode("utf-8"))
+        suffix = SUFFIX[self.language]
+        if PurePosixPath(name).suffix != suffix:
+            fence = "python|py" if self.language == "python" else "java"
+            blocks = re.findall(rf"(?ms)^```(?:{fence})[ \t]*\r?\n(.*?)^```[ \t]*\r?$", content.decode("utf-8"))
             if len(blocks) != 1:
-                raise CaseError("эталон должен содержать ровно один блок Python или быть файлом reference.py")
+                raise CaseError(f"нужен один блок кода {self.language} или файл reference{suffix}")
             content = blocks[0].encode("utf-8")
-        try:
-            compile(content, str(self.target), "exec")
-        except SyntaxError:
-            raise CaseError("у предоставленного эталона ошибка синтаксиса") from None
+        if self.language == "python":
+            try:
+                compile(content, str(self.target), "exec")
+            except SyntaxError:
+                raise CaseError("у предоставленного эталона ошибка синтаксиса") from None
         if not content.strip():
             raise CaseError("предоставленный эталон пуст")
         solution = self.candidate / "solution"
         solution.mkdir()
-        (solution / "reference.py").write_bytes(content)
+        (solution / f"reference{suffix}").write_bytes(content)
         solve = solution / "solve.sh"
         target = shlex.quote(str(PurePosixPath("/app") / self.target))
-        solve.write_text(f"#!/bin/sh\nset -eu\ncp /solution/reference.py {target}\n", encoding="utf-8")
+        solve.write_text(f"#!/bin/sh\nset -eu\ncp /solution/reference{suffix} {target}\n", encoding="utf-8")
         solve.chmod(0o755)
         write_json(self.run_dir / "solution.json", {"source": name, "sha256": sha256(content).hexdigest()})
 
@@ -430,7 +461,7 @@ class Build:
         task = section(metadata_file, "task")
         metadata = section(metadata_file, "metadata").copy()
         validate_metadata(task, metadata)
-        if metadata["language"] != "python":
+        if metadata["language"] != self.language:
             raise CaseError("metadata.language расходится с языком стартовой задачи")
         for group, names in self.test_names.items():
             metadata[group] = [f"tests/checks/{name}.py" for name in names]
@@ -441,6 +472,6 @@ class Build:
 
     def copy_runtime(self, asset: str, name: str, *, executable: bool = False) -> None:
         path = self.candidate / name
-        path.write_bytes((ASSETS / "runtime" / asset).read_bytes())
+        path.write_bytes(runtime_asset(self.language, asset).read_bytes())
         if executable:
             path.chmod(0o755)

@@ -133,7 +133,7 @@ class Input:
             raise CaseError("отсутствует постановка задачи")
         context = unique_file(files, ("*_in_context", "context.txt", "context.diff"), "контекст")
         reference = unique_file(
-            files, ("*_out_answer", "answer.md", "answer.txt", "reference.py"),
+            files, ("*_out_answer", "answer.md", "answer.txt", "reference.py", "reference.java"),
             "эталон", optional=True,
         )
         repo = tuple(name for name in files if name.startswith("repo/"))

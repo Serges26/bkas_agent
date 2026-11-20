@@ -34,11 +34,11 @@ def parser() -> argparse.ArgumentParser:
     build.add_argument("--assemble-only", action="store_true", help="оставить непроверенного кандидата")
     validate = sub.add_parser("validate", help="проверить структуру БКАС 1.1")
     validate.add_argument("task", type=Path)
-    test = sub.add_parser("verify", help="повторить прямую Docker-проверку сгенерированного Python-пакета")
+    test = sub.add_parser("verify", help="повторить прямую Docker-проверку сгенерированного пакета")
     test.add_argument("task", type=Path)
     test.add_argument("--evidence", required=True, type=Path)
     for command in (build, test):
-        command.add_argument("--controls", type=Path, help="каталог заведомо неверных Python-реализаций")
+        command.add_argument("--controls", type=Path, help="каталог заведомо неверных реализаций на языке кейса")
     return cli
 
 
