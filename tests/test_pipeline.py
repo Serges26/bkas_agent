@@ -131,6 +131,16 @@ class PipelineTest(unittest.TestCase):
         self.assertEqual(classified["fail_to_pass"], [runtime])
         self.assertEqual(classified["pass_to_pass"], [structural])
 
+    def test_validates_groups_after_classification(self):
+        plan = {
+            "fail_to_pass": [
+                {"id": f"behavior_{n}", "requirements": ["behaviour"], "code": "assert True"}
+                for n in range(9)
+            ],
+            "pass_to_pass": [{"id": "interface", "requirements": ["interface"], "code": "assert True"}],
+        }
+        validate_checks(plan)
+
     def test_rejects_timing_based_check(self):
         plan = {"fail_to_pass": [
             {"id": "duration", "requirements": ["comparison count"],

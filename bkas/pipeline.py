@@ -43,10 +43,12 @@ def with_lf(value: str) -> str:
 
 
 def validate_checks(plan: dict) -> None:
+    if len(plan["fail_to_pass"]) + len(plan["pass_to_pass"]) > 20:
+        raise CaseError("число проверок превышает бюджет одного запуска verifier")
     identifiers = set()
-    for group, minimum, maximum in (("fail_to_pass", 2, 8), ("pass_to_pass", 1, 3)):
+    for group, minimum in (("fail_to_pass", 2), ("pass_to_pass", 1)):
         checks = plan[group]
-        if not minimum <= len(checks) <= maximum:
+        if len(checks) < minimum:
             raise CaseError(f"неподходящее число проверок в {group}")
         for check in checks:
             identifier = check["id"]
@@ -271,6 +273,7 @@ class Build:
             "starter": self.starter,
         }
         plan = self.ask(facts, TEST_SCHEMA, output=4300)
+        write_json(self.run_dir / "test-draft.json", plan)
         try:
             plan = classify_stub_checks(plan, self.starter, self.target)
             validate_checks(plan)
@@ -278,6 +281,7 @@ class Build:
             reason = str(exc) if isinstance(exc, CaseError) else "синтаксическая ошибка в тесте"
             self.event("test_plan_retry", reason=reason)
             plan = self.ask({**facts, "fix": reason}, TEST_SCHEMA, output=4300)
+            write_json(self.run_dir / "test-draft-retry.json", plan)
             try:
                 plan = classify_stub_checks(plan, self.starter, self.target)
             except SyntaxError:
