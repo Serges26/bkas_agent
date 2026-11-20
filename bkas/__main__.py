@@ -59,7 +59,7 @@ def can_regroup(run_dir: Path, candidate: Path) -> bool:
     observed = {name for name, value in base.items() if value == "passed"}
     failed = {name for name, value in base.items() if value.startswith("failed:")}
     return (
-        len(observed) >= 1 and len(failed) >= 2 and len(observed | failed) == len(base)
+        len(failed) >= 2 and len(observed | failed) == len(base)
         and observed != set(plan["pass_to_pass"])
     )
 

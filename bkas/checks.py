@@ -1,12 +1,12 @@
 """Serialize generated checks with reusable language-level runners."""
 
-import ast
+import json
 from pathlib import PurePosixPath
 import re
 from textwrap import dedent, indent
 
 from .inputs import CaseError
-from .ollama import STRING, STRINGS, record
+from .ollama import STRING, STRINGS, check_schema, record
 
 
 GROUP = {"type": "string", "enum": ["fail_to_pass", "pass_to_pass"]}
@@ -93,32 +93,73 @@ def artifact_guard(targets: list[PurePosixPath]) -> str:
     )
 
 
-REVIEW_FUNCTIONS = {"len", "all", "any", "isinstance", "set", "sorted", "min", "max"}
-REVIEW_METHODS = {"get", "strip", "lower", "casefold", "split", "splitlines", "startswith", "endswith"}
+REVIEW_OPERATIONS = ["equals", "length", "type", "contains", "item_includes"]
+REVIEW_SCHEMA = record(assertions={
+    "type": "array",
+    "items": record(
+        path=STRINGS, op={"type": "string", "enum": REVIEW_OPERATIONS}, expected_json=STRING,
+    ),
+})
+REVIEW_TYPES = {"object", "array", "string", "number", "integer", "boolean"}
 
 
-def review_expression(expression: str) -> None:
-    tree = ast.parse(expression, mode="eval")
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Call):
-            allowed = (
-                isinstance(node.func, ast.Name) and node.func.id in REVIEW_FUNCTIONS
-                or isinstance(node.func, ast.Attribute) and node.func.attr in REVIEW_METHODS
-            )
-            if not allowed:
-                raise CaseError("проверка отчёта должна быть выражением без операций с файлами")
-        if isinstance(node, (ast.Lambda, ast.NamedExpr)) or isinstance(node, ast.Attribute) and node.attr.startswith("_"):
-            raise CaseError("проверка отчёта должна быть проверяемым логическим выражением")
-    if not any(isinstance(node, ast.Name) and node.id == "report" for node in ast.walk(tree)):
-        raise CaseError("проверка не обращается к содержимому отчёта")
+def review_assertions(raw: dict) -> list[tuple[list[str], str, object]]:
+    check_schema(raw, REVIEW_SCHEMA)
+    if not 1 <= len(raw["assertions"]) <= 12:
+        raise CaseError("ожидались проверяемые условия на отчёт")
+    result = []
+    for assertion in raw["assertions"]:
+        path, op = assertion["path"], assertion["op"]
+        encoded = assertion["expected_json"]
+        try:
+            expected = json.loads(encoded)
+        except ValueError:
+            if op not in {"type", "equals", "contains"}:
+                raise CaseError("ожидаемое значение проверки отчёта должно быть JSON") from None
+            expected = encoded
+        if op == "type" and (not isinstance(expected, str) or expected not in REVIEW_TYPES):
+            raise CaseError("неподдерживаемый тип проверки отчёта")
+        if op == "length" and (type(expected) is not int or expected < 0):
+            raise CaseError("ожидаемая длина должна быть неотрицательным целым числом")
+        if op == "item_includes" and (not isinstance(expected, dict) or not expected):
+            raise CaseError("для item_includes ожидается непустой объект")
+        result.append((path, op, expected))
+    return result
 
 
-def review_script(target: PurePosixPath, expression: str) -> str:
+def review_script(target: PurePosixPath, encoded: str) -> str:
+    checks = review_assertions(json.loads(encoded))
     path = str(PurePosixPath("/app") / target)
     lines = ["from pathlib import Path", f"output = Path({path!r})"]
     if target.suffix == ".json":
         lines += ["import json", "report = json.loads(output.read_text(encoding='utf-8'))"]
     else:
         lines += ["report = output.read_text(encoding='utf-8')"]
-    lines += [f"assert ({expression})"]
+    lines.append(f"checks = {checks!r}")
+    lines.append(dedent("""        kinds = {"object": (dict,), "array": (list,), "string": (str,),
+                 "number": (int, float), "integer": (int,), "boolean": (bool,)}
+        for path, operation, expected in checks:
+            value = report
+            for part in path:
+                if isinstance(value, dict):
+                    assert part in value
+                    value = value[part]
+                else:
+                    assert isinstance(value, list) and part.isdecimal() and int(part) < len(value)
+                    value = value[int(part)]
+            if operation == "equals":
+                assert type(value) is type(expected) and value == expected
+            elif operation == "length":
+                assert isinstance(value, (list, dict, str)) and len(value) == expected
+            elif operation == "type":
+                assert type(value) in kinds[expected]
+            elif operation == "contains":
+                assert isinstance(value, (list, dict, str)) and expected in value
+            elif operation == "item_includes":
+                assert isinstance(value, list) and any(
+                    isinstance(item, dict) and all(key in item and item[key] == content
+                                                  for key, content in expected.items())
+                    for item in value
+                )
+    """))
     return "\n".join(lines) + "\n"

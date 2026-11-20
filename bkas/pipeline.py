@@ -12,7 +12,7 @@ from time import monotonic
 from zipfile import BadZipFile
 
 from .checks import (
-    CHECK_ID, PLAN_SCHEMA, artifact_guard, code_body, java_check, review_expression, review_script,
+    CHECK_ID, PLAN_SCHEMA, REVIEW_SCHEMA, artifact_guard, code_body, java_check, review_assertions, review_script,
 )
 from .format import parse_config, section, validate_metadata, validate_package, write_config
 from .inputs import CaseError, Input, context_paths, new_file_from_context, transfer_path
@@ -205,13 +205,14 @@ class Build:
             if len(self.targets) != 1 or self.targets[0].suffix not in {".json", ".md", ".txt"}:
                 raise CaseError("для ревью требуется один файл отчёта JSON, Markdown или TXT")
             body += f"\n\n## Результат\n\nСохрани отчёт в {targets} в заданном формате."
-            if self.raw_context and (self.roles.repository or not self.raw_context.startswith("oldPath: <old_file_not_found>")):
-                body += " Исходный контекст доступен в файле `review-context.diff`."
+
         else:
             body += (
                 f"\n\n## Результат\n\nСохрани результат в {targets} в стартовом репозитории. "
                 "Если задан формат ответа в чате, перенеси требуемое содержимое в указанные файлы."
             )
+        if self.raw_context and (self.roles.repository or not self.raw_context.startswith("oldPath: <old_file_not_found>")):
+            body += " Дополнительный контекст находится в `case-context.txt`."
         if self.case_rules:
             body += "\n\n## Дополнительные требования\n\n" + "\n".join(f"- {item}" for item in self.case_rules)
         self.instruction = body
@@ -229,10 +230,10 @@ class Build:
             path, content = new_file_from_context(self.raw_context)
             files[path] = content
             provenance[str(path)] = self.roles.context
-        elif self.raw_context and self.kind == "review":
-            path = PurePosixPath("review-context.diff")
+        elif self.raw_context:
+            path = PurePosixPath("case-context.txt")
             if path in files:
-                raise CaseError("контекст ревью конфликтует с файлом стартового репозитория")
+                raise CaseError("исходный контекст конфликтует с файлом стартового репозитория")
             files[path] = self.source.read(self.roles.context)
             provenance[str(path)] = self.roles.context
         if self.kind == "review" and not files:
@@ -341,19 +342,36 @@ class Build:
                     continue
                 name = check["id"]
                 self.event("generating_check", name=name, group=group)
-                check["code"] = self.write_check(name, prompt, {**facts, "group": group, "check": check})
+                check["code"] = self.write_check(name, prompt, self.check_context(facts, group, check))
         return plan
+
+    def check_context(self, facts: dict, group: str, check: dict) -> dict:
+        if self.kind == "review":
+            return {**facts, "group": group, "check": check}
+        focus = " ".join([*check["requirements"], check["criterion"]]).casefold()
+        selected = {
+            path: excerpt for path, excerpt in self.previews.items()
+            if re.search(rf"\b{re.escape(PurePosixPath(path).stem.casefold())}\b", focus)
+        }
+        sources = selected or self.previews
+        # The whole task is used for planning. Code generation sees the selected
+        # criterion so each independent check stays on that property.
+        return {
+            "test_language": self.runtime_language, "group": group, "check": check,
+            "source_excerpts": sources, "targets": [path for path in facts["targets"] if path in sources],
+        }
 
     def write_check(self, name: str, prompt: str, facts: dict) -> str:
         feedback = {}
         for attempt in (1, 2):
             raw = None
             try:
-                raw = self.model.ask(prompt, {**facts, **feedback}, None, self.event, output=750)
+                schema = REVIEW_SCHEMA if prompt == "create_review_check" else None
+                raw = self.model.ask(prompt, {**facts, **feedback}, schema, self.event, output=750)
+                if schema is not None:
+                    review_assertions(raw)
+                    return json.dumps(raw, ensure_ascii=False)
                 body = code_body(raw, self.runtime_language)
-                if prompt == "create_review_check":
-                    review_expression(body)
-                    return body
                 if self.runtime_language == "python":
                     tree = ast.parse(body)
                     compile(tree, name, "exec")
@@ -397,6 +415,7 @@ class Build:
                 raise CaseError("отсутствуют результаты предыдущей проверки")
             evidence[mode] = result["outcomes"]
         revised = {"fail_to_pass": [], "pass_to_pass": [], "anti_cheat": plan["anti_cheat"]}
+        no_preserved_base = "passed" not in evidence["base"].values()
         for group in ("fail_to_pass", "pass_to_pass"):
             for check in plan[group]:
                 name = check["id"]
@@ -404,7 +423,8 @@ class Build:
                 oracle = evidence["oracle"].get(name)
                 if not isinstance(base, str) or not isinstance(oracle, str):
                     raise CaseError("неполный отчёт предыдущей проверки")
-                if oracle == "passed" and (base == "passed" or base.startswith("failed:")):
+                needs_regression = no_preserved_base and group == "pass_to_pass" and base != "passed"
+                if not needs_regression and oracle == "passed" and (base == "passed" or base.startswith("failed:")):
                     observed = "pass_to_pass" if base == "passed" else "fail_to_pass"
                     if observed != group:
                         self.event("check_group_corrected", name=name, group=observed)
@@ -415,7 +435,7 @@ class Build:
                     raise CaseError("эталон изменил входные артефакты задачи на ревью")
                 prompt = "create_review_check" if self.kind == "review" else "repair_test"
                 check["code"] = self.write_check(name, prompt, {
-                    **facts, "group": group, "check": check, "base_outcome": base, "oracle_outcome": oracle,
+                    **self.check_context(facts, group, check), "base_outcome": base, "oracle_outcome": oracle,
                 })
                 revised[group].append(check)
         return revised

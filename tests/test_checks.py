@@ -1,7 +1,8 @@
 from pathlib import PurePosixPath
+import json
 import unittest
 
-from bkas.checks import artifact_guard, code_body, java_check, review_expression, review_script
+from bkas.checks import artifact_guard, code_body, java_check, review_assertions, review_script
 from bkas.inputs import CaseError
 
 
@@ -27,12 +28,17 @@ class CheckPackagingTest(unittest.TestCase):
         compile(driver, "driver", "exec")
 
     def test_review_verifier_reads_the_deliverable(self):
-        expression = "any(item.get('line') == 2 for item in report['findings'])"
-        review_expression(expression)
-        script = review_script(PurePosixPath("notes.json"), expression)
+        data = {"assertions": [{"path": ["findings"], "op": "item_includes",
+                                "expected_json": '{"line": 2}'}]}
+        review_assertions(data)
+        self.assertEqual(
+            review_assertions({"assertions": [{"path": [], "op": "type", "expected_json": "array"}]}),
+            [([], "type", "array")],
+        )
+        script = review_script(PurePosixPath("notes.json"), json.dumps(data))
         compile(script, "review", "exec")
         self.assertIn("json.loads(output.read_text", script)
-        with self.assertRaisesRegex(CaseError, "без операций"):
-            review_expression("open('/app/notes.json', 'w') or report")
-        with self.assertRaisesRegex(CaseError, "не обращается"):
-            review_expression("True")
+        with self.assertRaisesRegex(CaseError, "должно быть JSON"):
+            review_assertions({"assertions": [{"path": [], "op": "item_includes", "expected_json": "not-json"}]})
+        with self.assertRaisesRegex(CaseError, "проверяемые условия"):
+            review_assertions({"assertions": []})

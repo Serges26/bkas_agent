@@ -1,5 +1,6 @@
-Исправь только указанную проверку. Используй требования текущей задачи, её артефакты и наблюдаемые
-результаты base/oracle. Исправь ошибочное ожидаемое значение или проверяющий код. Сохрани проверяемое
-свойство, не подменяй проверяемую реализацию и не удаляй утверждения. Случайная ошибка запуска не
-должна считаться целевым падением. Верни целый исправленный Python-скрипт либо, если формат Java,
-только операторы тела метода check. Один блок кода без пояснений, до 30 содержательных строк.
+Rewrite one executable check for only check.criterion and check.requirements. Do not copy unrelated
+assertions from check.code. A pass_to_pass check must pass with the given starter. Inspect the source
+and only invoke behavior that already exists on the starter. For fail_to_pass, check the stated
+behavior and exact expected result. Import or invoke the real subject; do not implement it.
+For Python return a short script with a top-level assert. For Java return statements for the body
+of void check() throws Exception, with assert or throw new AssertionError(). Return code only.
