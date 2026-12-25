@@ -1,0 +1,11 @@
+Choose how to run a single test for this repository. Use the actual implementation language,
+public contract, source files and project manifests. Choose the test language and a new relative
+test file path suitable for that project's toolchain. Each individual check will be placed at
+the same test_path in a separate temporary copy of the repository. Choose one native test or run
+command, as an array of individual arguments, that discovers and launches that file in the
+working copy and displays its log messages even on success. Avoid filters tied to a specific
+test name, since each file tests a different public behavior. Use local project tools and standard libraries. Do not include shell syntax,
+installation, network access or clues from the reference. Return test_language, test_path, working_directory and command. working_directory is a
+project-relative directory, or "." for the repository root. test_path is always relative to the repository root. The model that writes the test will use this plan.
+If feedback and previous_layout are present, repair the indicated problem while retaining the
+public project toolchain and the per-check execution contract.

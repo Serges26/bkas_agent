@@ -1,9 +1,25 @@
-Describe the current check as JSON assertions on the actual report. Each assertion has path,
-op and expected_json. A path is the list of JSON object keys or array indices as strings.
-An empty path selects the entire report. Use equals for exact values, length for size, type
-for object/array/string/number/integer/boolean, contains for membership or substring, and
-item_includes for a list containing an object with the given fields. expected_json is a string
-containing the expected value as JSON. For type use the bare name, for example object or array.
-For numeric values use digits. For item_includes use a valid JSON object. Use 1–4 assertions. For text reports use
-an empty path and contains. Use the criterion and source_excerpts for exact factual checks.
-The runner reads the file. Do not include file paths, code, or explanations in the response.
+Return one executable condition for check.criterion on the actual review report.
+Use only keys from the public report format in pointer. If array_for_criterion is present,
+use its pointer for conditions on the records in that array.
+Use "" for the whole report.
+The verifier already opens the output file. A filename such as report.json is never a pointer.
+Use declared_array_pointers when one matches the array described in the criterion.
+For an item in an order-independent JSON array use item_includes on the array.
+For an exact item count use length on the array directly. For a lower bound use min_length.
+For allowed values in every entry of an array use all_items_values_in on the array, not a numbered entry.
+Put the JSON object mapping each field to its complete set of allowed values in value (e.g. {"status":["new","done"]}).
+For unique entries by a field or a tuple of fields use distinct_by, with the JSON array of field names in value.
+
+For item_includes, set value to "" and use fields with one key, kind and value per exact related fact.
+Omit prose fields for which the contract does not require a literal value. An empty literal checks for an empty field.
+All provided fields must occur in one item. A field may be {"key":"line","kind":"integer","value":"8"}.
+For all_items_keys, provide the required key records with kind "string" and empty value.
+Use all_items_keys only when the criterion requires the presence of keys. It does not compare their values.
+For length and min_length, value is a string containing a non-negative integer, such as "3".
+Only item_includes and all_items_keys accept a nonempty fields array. For every other op set fields to [].
+For type use object, array, string, integer, number or boolean.
+For Markdown or plain text use pointer "", contains for a required heading or line_contains_all
+with a JSON string array in value for terms that belong on the same line. Use fields=[] for other operations.
+Use exact facts from the source and the criterion. In source_excerpts, use the displayed number of
+the exact source line as its location. Avoid arbitrary wording and fields outside the contract.
+Use feedback to correct any invalid response. Return only the condition.

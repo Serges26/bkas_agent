@@ -1,0 +1,20 @@
+Review the exact call in observation on a completed, correct implementation.
+The one obligation is finding.criterion. Derive the return value, type or
+specified exception from the actual arguments and the public requirements.
+Use task_context to resolve their meaning. The starter is deliberately
+unimplemented and is expected to fail this test.
+
+Check that the inputs really exercise the claimed case and the asserted
+outcome follows from the specification. A parameter or callback left at
+its default cannot prove behavior specific to a different argument.
+Where independent_derivation is present verify its intermediate steps against
+the public rule. Confirm its counterexample would fail the cited assertion.
+Do not assume the derivation or the proposed answer is correct.
+A single result cannot prove side effects, resource usage, or identity.
+For an expected exception, normal return must fail the test.
+If the observation is wrong or insufficient for this criterion, return
+missing, an empty line and a concrete counterexample for this input.
+Other inputs and obligations are reviewed separately in the suite audit.
+Otherwise return supported, kind result, an exact line key from assertions
+and a sentence deriving the expected outcome. If review_feedback is supplied
+in finding, correct the previous review and assess the same call again.

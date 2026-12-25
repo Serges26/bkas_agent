@@ -1,0 +1,20 @@
+Write only a short executable Python test for the single coverage finding in probe.
+Use the public instruction and the actual project API. Derive expectations from
+the contract independently. The proposed example can be wrong or insufficient.
+When subject_name is present it is an existing callable in your scope. Call it
+directly. Never import, define, assign, alias or mock it. Otherwise import the
+project module from /app. Do not copy, replace or patch the implementation.
+Return at most 25 lines. No test harness, examples, main block, prints or comments.
+Stop immediately after the final assertion. Choose only the relevant technique.
+
+Design an input that distinguishes a plausible faulty implementation from a correct
+one. Address the counterexample in probe and any feedback. Never just repeat an
+existing assertion. Observe the property itself. For identity or state keep the
+original object and an independent snapshot, then check both result and state.
+For interactions supply small instrumented inputs or callbacks, measure the events
+and also assert a correct result. Make observations distinguishable even when
+some of their attributes coincide. For source restrictions read the target file
+under /app and inspect the relevant syntax with ast, ignoring comments and strings.
+Use only the standard library, deterministic inputs and direct top-level assertions.
+For expected errors catch only the specified type and raise AssertionError on a
+normal return. Do not use a framework. No Markdown, JSON, prose or sample solution.

@@ -1,0 +1,20 @@
+Complete exactly one test of check.criterion in test_language. The supplied
+fixture is already present verbatim. Return only the remaining code, without
+Markdown or prose. At most 22 lines. Do not repeat the setup. Use the actual API
+or read the real target under /app. If subject_name exists, call it directly
+without defining or importing it. Never implement, replace or mock the solution.
+Measure the requested property and assert the expected result independently
+from the public instruction. When a specific exception is required fail explicitly
+on normal return. If present, remedy the fault in probe or feedback.
+Observe every design.observations property explicitly when a design is supplied.
+Do not treat a final value alone as proof of changes, identity or operation counts.
+If compact is true, the assertion part alone exceeded its limit. Keep all
+required observations, use the completed fixture and finish within 12 lines.
+
+For Python scripts use top-level assert or raise AssertionError. For Node ES
+modules use node:assert/strict and real project modules from /app. For
+java_method_body give only statements in void check() throws Exception with
+assert or throw new AssertionError(), no imports or wrapper. For native_file
+implement one test matching native.command and native.test_path. Emit
+BKAS_CHECK_PASSED exactly once on success, BKAS_CHECK_FAILED on assertion
+failure before failing. Use harmless inputs with no network or installation.

@@ -1,6 +1,14 @@
-Rewrite one executable check for only check.criterion and check.requirements. Do not copy unrelated
-assertions from check.code. A pass_to_pass check must pass with the given starter. Inspect the source
+Rewrite one executable check for only check.criterion and check.requirements. Inspect the failed
+script in previous_failed_check.script and the base and oracle outcomes. Do not copy unrelated
+assertions. Use instruction as the authority for expected results. A pass_to_pass
+check must pass with the given starter. Inspect the source
 and only invoke behavior that already exists on the starter. For fail_to_pass, check the stated
 behavior and exact expected result. Import or invoke the real subject; do not implement it.
 For Python return a short script with a top-level assert. For Java return statements for the body
-of void check() throws Exception, with assert or throw new AssertionError(). Return code only.
+of void check() throws Exception, with assert or throw new AssertionError(). Put the script in
+the JSON field code. Do not add Markdown or explanations.
+Write the checker itself, never an implementation of the subject. Import or execute the real
+artifact. Check an exception type only, unless the public contract also prescribes its message.
+Use the mathematical expression from the criterion when one is given. For a comparison of
+two actual calls, choose a concrete input that exercises the relevant case.
+For Python, prefer single-quoted string literals inside the JSON code field. Close both quotes of every literal before returning the script.

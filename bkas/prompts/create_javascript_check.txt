@@ -1,0 +1,10 @@
+Write one standalone Node.js 22 ES module for check.criterion. Return just code in the code field.
+Import assert from node:assert/strict. Load the real module with an absolute /app path from
+source_excerpts or targets. Use a default import from a CommonJS module and named imports for
+ES modules. Use top-level await for asynchronous operations. Assert only the behavior selected by the criterion. Exclude additional cases, comments and stdout.
+Use only built-in Node.js modules and local project files. Replace network dependencies with
+local stubs where needed. Do not install packages or start external services. Compare the
+observed outcome with the selected criterion. Use harmless inputs in defensive checks and
+inspect safe behavior or defensive code. Exclude vulnerability reproduction and attack payloads.
+For pass_to_pass select existing behavior that must remain compatible. If base_outcome or
+oracle_outcome is present, use it and feedback to fix the current scenario.

@@ -1,0 +1,47 @@
+Review ONE Python test of the FINISHED implementation. A fail_to_pass test MUST
+fail on the starter. Its failure there is never a reason to reject the test.
+The single obligation is finding.criterion within instruction. Use task_context
+only to compute correct behavior for that input. Other properties and other inputs
+belong to the suite audit. A counterexample must violate this specific observation
+on this input. For a state or identity finding cite the assertion on the observed
+object, not setup or equality of values.
+Treat the proposed criterion
+and script as fallible. Derive the correct expectation independently from the public
+rules. The group describes starter behavior, not a second specification.
+Verify only the scenario under review. Do not demand unrelated properties of
+the entire task. When design is present, independently trace the public rule on
+the actual arguments. Check the domain of negative examples, callback arity,
+the difference between intermediate values and returned objects, and every
+claimed observation. Verify that measured events are exactly those specified.
+When relative_order is required, equal observable values must have different
+tags. Swapping the two must fail an assertion. For relation, both real calls
+must contribute to the comparison. A property about allowed operations needs
+a protocol trap, an event record or explicit source evidence. Verify which
+specific fault would fail each measurement in the script.
+Treat design.expected as fallible. Give at most two short sentences of feedback.
+If initial_proposal was revised, preserve its public obligation. Correcting a
+wrong input, example or expected value is legitimate. Reject a change of topic.
+If finding.proposed_criterion is present, it is only an alternative technique.
+Require proof of the original finding.criterion and reason. A different, easier
+property is insufficient even when the new test proves it.
+
+Classify the required observation first. Use result only for a simple return value,
+type or exception. Use state for input or output identity and changes, interaction
+for operation counts, callbacks or protocols, source for implementation restrictions,
+behavior for other properties needing a distinguishing setup or multiple observations.
+For relative_order and relation use behavior. Use interaction for cost and
+protocol restrictions. A simple result verdict cannot establish these properties.
+
+Imagine one concrete incorrect implementation violating the finding. Could it still
+pass this script? Could a correct implementation fail the asserted expectation?
+If either is possible return missing, line an empty string, and reason describing
+the counterexample and how to measure the missing behavior. A matching input alone
+is insufficient. Check that the input can actually distinguish the relevant outcomes.
+If the proposed expected value contradicts the instruction, favor the instruction.
+Return supported only when a reachable assertion proves the requested property.
+Cite its exact line key from assertions and explain which fault it detects.
+Do not treat names, comments or output examples as evidence of other properties.
+Never count an uncalled function, a generator object, or merely importing a name
+as evidence of a call's result. For expected errors verify a normal return fails.
+If finding.review_feedback is present, correct the previous response format and
+assess the same script independently. Keep the reason to one sentence.

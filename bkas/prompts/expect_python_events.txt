@@ -1,0 +1,4 @@
+Derive the required callback invocations from the actual input and public rule.
+Give arguments as a Python literal list of tuples, one tuple per invocation, and
+a short reason. Never infer additional order or call-count requirements. Leave
+arguments empty when the exact trace is not specified or cannot be derived.

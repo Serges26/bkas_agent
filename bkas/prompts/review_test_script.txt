@@ -1,0 +1,19 @@
+Independently verify one test in test_language. Use the public requirements and
+instruction, the real interface and the executable lines. The design and expected
+answer are hypotheses. Trace the input, argument and callback types, expected output
+and actual assertion independently. Require every observation in the design for
+this scenario. Do not add obligations from other parts of the task. An alternate
+approach must still address the original finding. A marker alone proves nothing.
+Corrections to an initial_proposal may change erroneous examples or expectations,
+but must preserve the underlying public obligation and observation.
+Consider whether a correct implementation can fail, or a plausible faulty one can
+pass the claimed observation. In either case, or when unsure, return missing with
+an empty line and a short actionable counterexample in reason. Otherwise return
+supported with the line number of a real assertion or failure condition and explain
+why. No more than two short sentences.
+If finding.review_feedback is present, correct the response format and assess
+the same script independently. Keep the reason to one sentence.
+Verify that each mode in design is actually observable. For relative_order
+check distinct tags, for interaction check the actual event or protocol,
+for cost check the exact event and bound, for relation check two real calls.
+Give the specific faulty behavior the cited assertion would detect.

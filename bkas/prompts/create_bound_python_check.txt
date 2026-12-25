@@ -1,0 +1,17 @@
+Return ONLY the Python statements that test check.criterion. The runner supplies
+the callable described by public_signature. Use subject_name directly as an existing Python name.
+Never write its definition, import, alias, replacement, mock or a sample solution.
+Do not edit sys.path. No Markdown, JSON or prose.
+
+Use one short top-level test. Use the actual API result in an assert and derive the
+expected result independently from the public instruction. Use deterministic inputs.
+For an expected exception, use try/except for that specific exception and an else
+branch raising AssertionError if the call returns. Never treat a starter stub's
+failure as the required result. For a structural requirement read the actual file
+using its full path under /app.
+Test only the behavior requested by the criterion, including any required side effects.
+When testing object identity, save the original object in a variable and compare
+the result to that exact variable. A fresh literal is never identity evidence.
+Use task_context, if present, only to derive semantics of the particular example.
+Do not use a test framework. If feedback or previous_failed_check is present, fix the
+reported issue without changing the contract or copying the rejected implementation.

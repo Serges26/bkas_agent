@@ -1,0 +1,4 @@
+Derive the expected result for the given call using the public instruction and actual
+arguments. Return exactly one Python literal or arithmetic expression. Use 0 for
+integer zero and single quotes for text. When the contract specifies a formula,
+substitute the arguments and return the calculation. No Markdown, JSON, or explanation.

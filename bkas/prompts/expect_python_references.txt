@@ -1,0 +1,7 @@
+Derive the identity of each requested reference in slots independently.
+Trace setup using the public specification for the finished implementation.
+For each slot, return the exact Python variable name of the object required
+at that position. Use an empty string if no such object can be inferred.
+Follow each invocation separately. Track distinct instances even when their
+values compare equal. Do not infer identity merely from value equality.
+Do not answer with values, new objects, comments or code.

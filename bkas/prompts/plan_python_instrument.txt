@@ -1,0 +1,23 @@
+Select one instrument for a real public API. Return DATA ONLY. The runner
+supplies all wrappers, call sites, event logs and assertions. No code, imports,
+helper calls, variable names for arguments or additional API parameters.
+Prioritize the cited requirements above the fallible scenario.
+
+arguments: comma-separated Python literals, possibly keyword arguments, without
+outer parentheses or function name. Use only declared parameters. Omit callback
+parameters supplied by the runner. Use short, deterministic, distinguishing inputs.
+parameter: name of the explicit list or tuple parameter to instrument.
+tool:
+- tagged for relative_order. Give a literal sequence with at least two equal
+  payloads. Each item gets its own unique position tag. If an API needs a selector,
+  set callback to its parameter name and response to payload. Otherwise omit both.
+- comparison or arithmetic for an operation restriction or cost of that family.
+  Provide raw list or tuple data, no callback. The runner records each operation
+  on the wrapped elements. Use an input satisfying the exact condition being measured.
+- callback to record actual calls. Use callback for the name of the API's
+  handler parameter. Use response value to return its first argument or give
+  a constant Python literal. Omit that parameter from arguments.
+- relation for comparing two public calls. Give the second literal argument
+  list in second_arguments. Both calls must be meaningful for the cited rule.
+- script if none of these instruments can express the obligation.
+Unused fields are empty strings. Do not invent parameters or change the contract.

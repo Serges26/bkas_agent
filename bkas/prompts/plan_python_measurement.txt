@@ -1,0 +1,24 @@
+Write the fixture and assertions for ONE Python observation. You are a test author.
+The runner imports the implementation, calls it exactly once with arguments, and
+binds its return value to result. Do not write, import, mock, or call the subject.
+Use three fields of Python text without Markdown.
+
+setup: Prepare deterministic data, callbacks or small protocol objects. Define only
+test helpers, never the API under test. Keep all data construction here. Use the
+public parameter signature and respect callback arity. No assertions in setup.
+arguments: Only comma-separated existing names or literals, including keyword
+arguments if needed. No function name, enclosing parentheses, or calls.
+assertions: Only top-level assert statements on the actual observations.
+
+When record_events is true, the runner provides an empty list named events.
+Record the specified operation inside a helper via events.append(...). Make sure
+the prepared helper reaches the subject through arguments. The runner clears
+events immediately before the call. Do not initialize events or reuse that name.
+For cost compare len(events) to the required count or bound in your FIRST assert.
+For interaction assert on events or its length BEFORE doing
+any other work that could trigger extra operations. Measure exactly the event
+requested, keeping exact counts distinct from upper bounds. An assertion on
+result alone cannot prove interactions. For a restricted protocol expose only
+permitted operations and detect attempts to use alternatives. Keep the fixture
+small. Avoid measuring setup, wall clock speed, or an unrelated operation.
+Prioritize requirements over an inaccurate measurement proposal.

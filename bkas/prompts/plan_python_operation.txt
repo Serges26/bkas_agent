@@ -1,0 +1,22 @@
+Provide DATA for one existing Python function. The caller constructs all code and
+imports. Use the public signature and cited requirements. The proposed criterion
+can contain an incorrect expectation. Derive the answer independently. Use the
+exact arguments from an explicit example. Otherwise choose a small distinguishing
+input. Put only comma-separated Python literals and keyword arguments in arguments,
+without the function name or enclosing call parentheses. Omit unused defaults.
+Fill unused fields with empty strings. Never define helpers or the subject.
+Prefer observe or raises for literal inputs, including named parameters. A missing
+example is a reason to choose one, not a reason to return script.
+
+For an explicitly required exception use raises and its concrete built-in name in
+exception. Verify the input actually violates that precondition.
+For observe, provide exactly the requested observations. For result, give its
+Python literal in result, including quotes for strings. For state or identity,
+name the explicit parameter under observation in parameter. Use unchanged for
+preservation or the expected Python literal after the call for state. Use same
+or distinct for identity of the return value relative to that parameter.
+Use an empty result field unless observations explicitly includes result.
+For state with identity both fields are mandatory. Never omit identity because
+the initial and final values compare equal.
+Use script if a callback, a custom type, several calls, a type assertion, or
+another measurement is needed, or if you cannot express the requested property.

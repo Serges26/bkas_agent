@@ -1,0 +1,11 @@
+Check whether the finding adds a demand absent from the cited public requirement.
+The requirement is authoritative. A named exception, mandatory rejection of an
+input, or a numerical constraint on one argument does not automatically apply
+to another. Do not treat a sample, a convention or an implementation detail as a rule.
+If the finding is legitimate, uncertain, or the real public property is untested,
+return empty check, quote and assertion, and explain what is missing in reason.
+Only if the extra demand is unsupported AND one existing test already exercises
+the actual property, give its check ID, a verbatim quote of the public requirement,
+and one exact full executable assertion line from that test (trim indentation).
+Explain both what it proves and why the extra demand is not required.
+Comments, variable names, setup, markers and unrelated assertions are not evidence.

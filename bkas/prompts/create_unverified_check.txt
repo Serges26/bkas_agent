@@ -1,0 +1,9 @@
+Write a single small test file selected by check.criterion. Return code in the code field only.
+Use native.test_language and native.test_path. The test name must match native.command,
+including in P2P. Write one executable scenario. Use a single discoverable test function if
+native.command uses a test framework, or a standalone entry point if it executes the file.
+The scenario checks the real behavior named in check.criterion.
+At the end of the test body log exactly BKAS_CHECK_PASSED with the test framework.
+On a failed assertion use BKAS_CHECK_FAILED as the complete failure message, then fail the test.
+No extra scenarios. Use harmless inputs for defensive checks. Exclude vulnerability
+reproduction and attack payloads. Use feedback to repair invalid or incomplete code.

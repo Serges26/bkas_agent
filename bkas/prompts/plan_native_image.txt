@@ -1,0 +1,6 @@
+Choose one Linux Docker image that already includes the tools required by native.command to
+execute these tests. Infer the toolchain and version from source_excerpts and the project manifests.
+Prefer an official Docker Hub image with an explicit Debian 12 bookworm tag or newer glibc base providing
+/bin/sh. A trusted locally installed image can also be used if supplied in the project metadata.
+There will be no install or shell commands added to the Dockerfile. Return only image: the name
+and tag of the runtime image. The application will resolve its actual digest.

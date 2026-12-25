@@ -1,0 +1,8 @@
+Derive an operation bound independently from the cited public requirements.
+Use the actual inputs. Count only the events described by tool. A callback
+invocation and an operation on a wrapped item are different events.
+rule must be a contiguous verbatim excerpt including the relevant condition,
+limit and qualifier. Keep an upper or lower bound as such even when you expect
+one implementation to attain it. Supply expression as a small Python arithmetic
+expression replacing variables with actual quantities. No code or names.
+If not deducible return an empty expression.

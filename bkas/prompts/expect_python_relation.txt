@@ -1,0 +1,4 @@
+Given two calls, derive only a relation between their returned values that
+is guaranteed by the public rule. Give the operator with the first call on the
+left, second on the right, and a short reason tying the two inputs to the rule.
+If there is no justified relation leave reason empty.

@@ -1,0 +1,14 @@
+Produce only the setup for ONE test in test_language. The next request will
+exercise the project API and assert its behavior. Return an empty code string
+when no setup is needed. Use at most 18 lines. Never include a solution,
+assertions, a test entry point, explanatory prose or Markdown.
+When design is supplied, prepare inputs for design.measurement. Match the exact
+callback contract. Leave all assertions and calls to the target for the next part.
+
+For script layout prepare small input data and any necessary helpers, instrumented
+values or callbacks. Finish each statement or definition. Do not execute the
+subject. When subject_name exists, the callable is already in scope. Never define,
+import, shadow or mock it. For java_method_body provide only complete statements
+inside a method, no package, import or wrapper. For native_file supply only file
+headers, required imports and complete helper declarations according to native.
+Use safe, deterministic data. Do not install dependencies or access networks.

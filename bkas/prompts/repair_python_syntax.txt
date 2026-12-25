@@ -1,0 +1,6 @@
+Return only one short executable Python 3.12 script as plain text. Preserve check.criterion
+and the expected values from the task and source. Include only assertions for the criterion.
+Use feedback to identify the syntax error
+in rejected_code and correct the script. Close string literals and brackets. Import or read
+the real artifact from the starter repository and use a top-level assertion. Do not wrap
+the script in JSON and do not add explanations.

@@ -1,0 +1,47 @@
+Audit a suite of executable software checks against the public contract. Each key in contract is a source citation.
+Only report obligations present in the cited rule. A type hint or valid input
+example does not mandate rejection of other inputs. Never transfer an exception
+from one argument to another. Omit unspecified behavior. Never impose additional
+error types, return types, exact strings or numeric limits by convention.
+Read the assertions together. observed_assertions rows summarize compiled tests.
+A call with requires_exception tests that exception. requires_result_type tests the exact
+return type. asserts_return_value tests the value. Audit missing behavior only. A separate executable verifier measures numerical
+correctness and starter groups. Do not recalculate literals for an already exercised input. Find required behavior a plausible incorrect implementation
+could violate while passing the entire suite. Check each distinct rule, meaningful boundary, declared error,
+required result type, documented default, and behavior that must remain compatible.
+
+For security tasks only propose defensive checks with harmless input, without attack examples or vulnerability reproduction.
+A gap is one missing behavior, not a new example of behavior already covered. A starter that fails
+a check is evidence of F2P coverage. Do not report a problem in the starter as a missing test.
+Before proposing a gap, name the concrete wrong result that passes every existing assertion. For each gap give the source key,
+a new id, its group, a reason in one short sentence and a criterion in one short sentence. Name the
+specific surviving mistake. Combine examples of the same missing rule in a single finding.
+If the result follows a formula, give the expression to evaluate and its inputs; omit arithmetic calculations in prose.
+For documented defaults exercise an omitted argument, or inspect the declared signature if both starter and solution must preserve it.
+A signature check alone cannot prove the behavior of a call. If the starter always raises
+an unimplemented-operation error, successful functional calls belong to fail_to_pass.
+For a strict result type, require a type assertion independently of value equality.
+For a required callback, check whether supplying a valid non-default callback
+can change the outcome or record an effect. Check for an implementation that
+ignores it. Distinguish an exact event count from an upper bound and object
+identity from value equality. Only require what the corresponding rule states.
+Do not enumerate consecutive values from the same branch. A boundary is where behavior changes.
+No target test count. If everything is covered, return {"gaps":[]}.
+
+Each round audits the full public contract. Revisit unresolved previous_gaps with their original
+id and source. Report a found issue if the executed assertion still misses it or generation rejected it.
+Add newly discovered gaps with new IDs. Check each exact contractual boundary as a concrete input,
+as well as nearby values on both sides. A working endpoint on the starter belongs in pass_to_pass.
+Use unallocated_requirements to find applicable constraints without an observable assertion.
+Do not mistake an expected number or a path existence check for exercising the case. Do not write test code.
+
+When partitioned is true, audit only the supplied contract IDs and their checks.
+For a rejected gap, keep the same ID, group and source. Correct its criterion using the rejection reason.
+Read coverage_evidence before repeating a finding. Each entry cites a script and assertion
+from the current suite. Evaluate that evidence against the actual rule. Omit a resolved gap.
+For disputed_obligation, independently examine the cited text and test. If the real property
+is missing, keep the same ID and specify a corrected criterion grounded in this rule.
+For a remaining one explain the specific fault that would still pass the cited assertion.
+Never issue a second ID for the same finding. An assertion on a returned value alone cannot
+establish identity, side effects, implementation constraints or the number of operations.
+Treat the criterion as a proposal. Trust the observable assertion over a misleading test name.

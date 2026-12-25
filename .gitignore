@@ -2,4 +2,16 @@ __pycache__/
 *.py[cod]
 .venv/
 .env
+.env.*
+!.env.example
+.DS_Store
+.idea/
+.vscode/
+*.log
 runs/
+/output/
+/results/
+/evidence/
+/candidate/
+/task/
+/*.zip

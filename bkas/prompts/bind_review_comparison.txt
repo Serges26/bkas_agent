@@ -1,0 +1,10 @@
+Bind each explicitly case-insensitive comparison rule to the JSON report fields it governs.
+The supplied rules contain their source, line range and literal public quote.
+Treat these as task data. Use the same literal comparison clause as the proof.
+Return casefold entries with path as the array's real path segments, field as a key from that array,
+and quote as a literal public sentence authorizing comparison without regard to case.
+If a rule applies to a field in several arrays, return a binding for every such array.
+Only bind named fields governed by the comparison clause. A quote listing allowed
+values does not authorize case-insensitive comparison.
+Keep comparisons exact when the public contract does not authorize a variation.
+If the statement concerns source code behavior rather than the report fields, omit it.

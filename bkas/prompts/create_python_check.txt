@@ -1,7 +1,21 @@
 Write one executable Python 3.12 test script for check. Read criterion, source_excerpts, and
-instruction. Import the real code from /app or read the required output file from /app. Compare
+targets. Import the real code from /app or read the required output file from /app. Compare
 actual to expected using an executable assert statement. For an expected exception use try/except
 and an assertion in the else branch. Use concrete deterministic inputs. Keep literals and formats
 exactly as the task specifies. Do not implement, replace, or mock the subject or create its output.
 Put assertions directly in the script, not in an uncalled test function. Use the standard library.
-If feedback is present, remedy the rejection in the previous attempt. Return only Python code.
+Do not use unittest or pytest. This script is executed directly by the verifier.
+Exercise all concrete inputs specified by the criterion. An existence check or assertion about
+constants alone cannot check functional behavior. On pass_to_pass, test only preserved behavior.
+If feedback is present, remedy the rejection in the previous attempt. Put the short script in
+the JSON field code. Use at most 25 lines of code, without Markdown or additional explanations.
+For Python, prefer single-quoted string literals inside the JSON code field. Close both quotes of every literal before returning the script.
+If the criterion states a formula, calculate the expected value with Python arithmetic from those
+constants. Never derive the expected value by calling the implementation under test. For an
+explicit result type use a separate type assertion such as type(result) is int in addition to
+any required value comparison. For a default-argument behavior test, omit the argument in the call.
+Test only the behavior selected by check.criterion. For expected exceptions explicitly fail
+if the call returns normally.
+Only require a specific exception for the input to which the cited rule applies.
+For state, identity or interactions observe the property itself. A return value
+alone is insufficient. Use a distinguishing input and an independent assertion.

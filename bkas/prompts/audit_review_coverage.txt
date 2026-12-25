@@ -1,0 +1,46 @@
+Audit checks of a code review report. Source files and line numbers in source_excerpts
+are fixed evidence. The report is the only variable. Compare the report contract with
+the executable predicates in checks. Each check has to succeed for the report to pass.
+Read the expected fields and their values in these predicates before claiming a finding is missing.
+record_text checks presence, type and length of text. distinct_by checks exact field tuples.
+record_matches checks exact associations and optional text lengths. None of these alone proves
+the meaning of an explanation. In particular, array size cannot establish a category or a finding.
+Use report_structure for declared field-level case comparison and minimum lengths.
+
+Look for an incorrect report that could pass all checks together. Consider missing,
+duplicate and invented findings, wrong attribution, incorrect factual values, and
+required format. An item_includes or item_includes_once predicate matches a record
+and permits additional unmatched records. If the report must enumerate only the
+findings supported by these source files, check whether a report with all required
+findings plus an invented one could pass. For a bounded list, derive the count from
+the published bounds for that array, keeping the allowed order. Preserve all valid variations.
+
+Return gaps only for a concrete incorrect report allowed by the current checks. Each
+entry uses a source key from contract, a fresh lower_snake_case id, group fail_to_pass,
+one short reason describing the report that passes incorrectly, and a criterion that
+asserts one observable property on the report. Use no hypothetical source edits,
+function calls, alternative inputs or assumptions about any other repository. Consider
+feedback if supplied. If all required properties are enforced, return {"gaps":[]}.
+
+Revisit previous_gaps with their original IDs. Inspect unallocated_requirements and all source
+citations; add newly found gaps. Confirm an earlier gap against the actual new predicate.
+
+source_records matches separate report records to source findings. source_evidence identifies
+the exact source lines cited when the check was compiled. Inspect those lines to check the
+association and whether a classification can be derived. Phrase groups allow paraphrases,
+but do not by themselves prove the full meaning of the explanation. If the task allows a
+minimum from a set, a specific optional finding is not a gap when valid alternatives satisfy it.
+
+Use verified_source_findings as a mechanical check of the reviewed predicates and citations.
+A value of zero includes checks of shape, count, uniqueness and names without explanations.
+Check whether the positive counts and cited constructs cover what the contract calls for. Look
+for concrete reports with a correct structure and an incorrect explanation or attribution.
+If source_linkage_requirement is present and all counts are zero, BKAS adds a generic
+source-linkage gap itself. Report any specific missing observations under different IDs.
+Use min_length or max_length for a published numeric bound on the number of records.
+
+When partitioned is true, audit only the supplied contract IDs and their checks.
+Do not promote sample values, available categories, inferred counts or preferred
+wording into mandatory constraints. Cite a public obligation for each gap.
+Do not emit review_source_linkage. The builder owns this ID and evaluates it on the full suite.
+If feedback rejects a gap, retain its ID, group and source and correct the criterion using the rejection reason.

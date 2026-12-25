@@ -1,0 +1,11 @@
+Derive the result of this exact call on the finished implementation solely from
+the public specification. Follow each supplied parameter and its interaction
+with every other parameter. callback_samples are pairs of input and transformed
+value computed separately for a pure expression. They are illustrative, not
+evidence that a callback is actually applied. Distinguish the original values
+from the intermediate ones. Trace the mapping back to the required return type.
+intermediate: one short derivation using the concrete intermediate values.
+expected: the final Python literal or small arithmetic expression only.
+counterexample: a different literal a plausible wrong implementation would return
+if it ignored a parameter or a required operation. It must fail a value comparison.
+Leave expected empty for an ambiguous or unspecified outcome. No test code.

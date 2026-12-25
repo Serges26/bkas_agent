@@ -1,0 +1,24 @@
+Write an expectation for exactly the given call. _subject is the public function named in function.
+Derive the expected behavior independently from instruction and the concrete arguments. Use
+the starter for signature and preserved behavior. An unimplemented starter is expected.
+
+For a functional result return outcome value and an expected Python literal or arithmetic expression
+using constants and +, -, *, /, //, %. Pure functions such as min, max, int and abs are allowed.
+Substitute the actual arguments from the call.
+If computing the result requires arithmetic, put the unsimplified calculation in expected.
+If the contract directly specifies a literal for the call, put that literal in expected.
+Use single quotes inside the expected text for Python string literals.
+Choose result_type any unless the contract explicitly requires a concrete built-in type.
+For an exception use outcome exception and its built-in class name in expected.
+Only expect exceptions required by the public task. An unimplemented starter's
+exception is a baseline failure, never an expectation for the finished solution.
+Use outcome type only if the response schema permits it and the value is unspecified.
+If previous_failed_check is present, re-derive the expectation. That script failed the
+executable verifier. Keep the call fixed and determine the result from the public rules.
+When only check.requirements is given, derive the result for this exact call
+from the public rule without inventing a required output or an error. Verify
+that a negative input actually violates the specified precondition.
+Use outcome unsupported when a return value, type or exception alone cannot prove
+the whole criterion. This includes object identity, state changes or preservation,
+operation counts, source constraints and behavior requiring distinguishable objects.
+Return only the three structured fields. Never return a whole test script.

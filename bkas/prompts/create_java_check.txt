@@ -1,8 +1,15 @@
 Write only the Java 17 statements for one test of check. Use criterion, source_excerpts,
-and instruction. The statements go in void check() throws Exception. Do not include a class,
+and targets. The statements go in void check() throws Exception. Do not include a class,
 method declaration, import, or package line. Invoke the actual public method with its full
 package name where applicable, or inspect the actual class and files. Use executable assert
 statements or throw new AssertionError() on failure. For a required exception, call the real
 method, catch the exact expected exception, and assert it occurred. Use true expected values
 from the task. Imports java.util.*, java.lang.reflect.*, java.nio.file.*, and java.math.* exist.
-If feedback is present, correct the rejected attempt. Return only statements.
+Check the exception's exact class if required; unexpected types and normal returns must fail.
+Use exception messages in diagnostics. Assert on wording only if the cited requirement specifies it.
+Use 'assert false : "expected an exception";' after a normal return when an exception is required.
+Keep all method and class declarations outside your response. A javac diagnostic in feedback
+is for the exact generated wrapper and must be fixed in the replacement method body.
+Exercise the criterion's concrete cases. On pass_to_pass, test only preserved behavior.
+If feedback is present, correct the rejected attempt. Put the statements in the JSON field
+code without Markdown or explanations.

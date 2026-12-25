@@ -1,0 +1,10 @@
+Bind one allowed-values requirement to the actual JSON report. Return only the schema fields.
+Use pointer for the array of records, such as "/section/entries", and field for the key in each record.
+Use an empty pointer only when the report itself is the array. Never use an item index or a filename.
+Use exact comparison unless the public contract permits case-insensitive comparison for this field.
+Read documents as source evidence. A permitted variation in case does not change which values are allowed.
+When declared_values is present, the agent already has the complete set. Only return the binding and comparison.
+When the schema includes allowed, copy the complete set from the public requirements or report schema.
+Each allowed alternative is one object with kind and value. For literal strings, put the text directly in value.
+For integer, number, boolean and null, write the corresponding JSON literal in value.
+Correct the specific issue in feedback if present.
